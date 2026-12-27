@@ -1,5 +1,5 @@
 import { desktop, native, openNativeFile, type Inspection } from './native'
-import { geometry } from './geometry'
+import { geometry, worldGeometry, fromTriangles } from './geometry'
 import './style.css'
 import { alongPath } from './sweep'
 import { stitch } from './topology'
@@ -9,7 +9,7 @@ import { sectionLines, sectionSvg, partsList } from './drawings'
 import * as T from 'three'
 import { Editor, $, measure, notice, tools, keys } from './editor'
 import { sweep, type ProfileOp } from './solids'
-import { parseProject, lengthInMeters, addPart } from './model'
+import { parseProject, lengthInMeters, addPart, graphite, type Part } from './model'
 import { gestures } from './gestures'
 import { setup, refresh, icon, esc, folded, expanded, filter, setFilter } from './ui'
 import { views } from './view'
@@ -43,7 +43,7 @@ if (desktop) {
       }
       if (window.openFormDesktop?.smoke) {
         const report = meshInspection(ed.doc.parts[0])
-        report.then((r) => {
+        report.then(async (r) => {
           if (
             r.triangles === 12 &&
             r.boundaries === 0 &&
@@ -51,7 +51,13 @@ if (desktop) {
             ed.doc.parts.length > 10
           ) {
             v.renderer.render(v.scene, v.camera)
-            void native('ready')
+            const data = ed.snapshot()
+            await native('recover', { data })
+            const restored = await native<string>('boot')
+            const dxf = await native<unknown[]>('readDxf', {
+              data: '0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n0\n20\n0\n11\n2\n21\n4\n0\nENDSEC\n0\nEOF\n',
+            })
+            if (restored === data && dxf.length === 1) void native('ready')
           }
         })
       }
@@ -142,6 +148,7 @@ const menus: Record<string, MenuItem[]> = {
     ['new', 'New model', 'FilePlus', 'Ctrl N'],
     ['open', 'Open or import…', 'FolderOpen', 'Ctrl O'],
     ['save', 'Save project', 'Save', 'Ctrl S'],
+    ...(desktop ? ([['saveAs', 'Save as…', 'FileDown', 'Ctrl Shift S']] as MenuItem[]) : []),
     ['rename', 'Rename…', 'Pencil'],
     ['Export', 'Export…', 'Download'],
     ['demo', 'Load Cedar House', 'House'],
@@ -173,6 +180,7 @@ const menus: Record<string, MenuItem[]> = {
     ['about', 'About OpenForm', 'Box'],
   ],
   Export: [
+    ...(desktop ? ([['dxf', 'DXF model (.dxf)', 'Frame']] as MenuItem[]) : []),
     ['glb', 'glTF binary (.glb)', 'Box'],
     ['obj', 'Wavefront (.obj)', 'Cuboid'],
     ['stl', 'STL in mm (.stl)', 'Component'],
@@ -322,12 +330,14 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
       }
       file.click()
       return
+    case 'saveAs':
     case 'save':
       ed.cancel()
       if (desktop) {
         void native<string | null>('save', {
           name: ed.doc.title + '.openform',
           data: ed.snapshot(),
+          choose: op === 'saveAs',
         })
           .then((name) => {
             if (name) notice('Saved ' + name)
@@ -338,6 +348,22 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
       download(ed.doc.title + '.openform', ed.snapshot(), 'application/json')
       notice('Project downloaded')
       return
+    case 'dxf': {
+      const items = ed.visible.map((p) => {
+        const g = worldGeometry(p),
+          flat = g.index ? g.toNonIndexed() : g
+        const vertices = Array.from(flat.getAttribute('position').array)
+        flat.dispose()
+        if (flat !== g) g.dispose()
+        return [p.layer, p.kind === 'line', vertices]
+      })
+      native<string | null>('dxf', { name: ed.doc.title + '.dxf', items })
+        .then((saved) => {
+          if (saved) notice('Exported ' + saved)
+        })
+        .catch(notice)
+      return
+    }
     case 'glb':
     case 'obj':
     case 'stl':
@@ -726,7 +752,7 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
     case 'help':
       ask(
         'Getting started',
-        '<p>Choose File → New model for a blank workspace. Press R, click a corner, then type 4, 3 and press Enter. Press P, click the face and enter 2.5 to extrude it.</p><p>Middle-drag to orbit, right-drag to pan and scroll to zoom. Press F to fit. Use Shift-click for multiple objects and Alt-click for one group member.</p><p>For openings, select the wall, then Shift-click an overlapping cutter. Choose Tools → Solid tools → Subtract from first.</p><p>Save project downloads an editable file. The browser also keeps the last workspace when storage is available.</p>',
+        '<p>Choose File → New model for a blank workspace. Press R, click a corner, then type 4, 3 and press Enter. Press P, click the face and enter 2.5 to extrude it.</p><p>Middle-drag to orbit, right-drag to pan and scroll to zoom. Press F to fit. Use Shift-click for multiple objects and Alt-click for one group member.</p><p>For openings, select the wall, then Shift-click an overlapping cutter. Choose Tools → Solid tools → Subtract from first.</p><p>Save project writes an editable file. Keep a separate copy of important models.</p>',
         'Got it',
         () => {},
         true,
@@ -745,7 +771,7 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
     case 'about':
       ask(
         'OpenForm 0.2',
-        '<p>An independent open-source 3D modeler. The editor works locally, including file conversions. Project code is available under the MIT license.</p><p>Built with Three.js, Manifold, Inter and Lucide.</p><details><summary>Licenses and credits</summary><pre style="white-space:pre-wrap;user-select:text">' +
+        '<p>An independent open-source 3D modeler. The editor works locally, including file conversions. Project code is available under the MIT license.</p><p>Built with Rust, Three.js, Manifold, Inter and Lucide.</p><details><summary>Licenses and credits</summary><pre style="white-space:pre-wrap;user-select:text">' +
           esc(license + '\n\n' + notices) +
           '</pre></details>',
         'Close',
@@ -797,7 +823,45 @@ file.onchange = async () => {
 async function readFile(f: File) {
   try {
     if (f.size > 65_000_000) throw Error('Open a file smaller than 65 MB')
-    if (/\.(obj|stl|dae)$/i.test(f.name)) {
+    if (desktop && /\.dxf$/i.test(f.name)) {
+      const records = await native<[string, boolean, number[]][]>('readDxf', {
+        data: await f.text(),
+      })
+      ed.edit(() => {
+        ed.ids = records.map(([layer, line, vertices]) => {
+          const name = (layer || 'Imported').slice(0, 100)
+          if (!ed.doc.layers.some((l) => l.name === name))
+            ed.doc.layers.push({ name, hidden: false })
+          let spec: Partial<Part>
+          if (line) {
+            const a = new T.Vector3().fromArray(vertices),
+              b = new T.Vector3().fromArray(vertices, 3)
+            const center = a.clone().lerp(b, 0.5)
+            const q = new T.Quaternion().setFromUnitVectors(
+              new T.Vector3(1, 0, 0),
+              b.clone().sub(a).normalize(),
+            )
+            spec = {
+              kind: 'line',
+              q: q.toArray(),
+              w: a.distanceTo(b),
+              d: 0,
+              h: 0,
+              x: center.x,
+              y: center.y,
+              z: center.z,
+              points: [
+                [-0.5, 0],
+                [0.5, 0],
+              ],
+              finish: graphite,
+            }
+          } else spec = fromTriangles(vertices)
+          return addPart(ed.doc, { ...spec, name, layer: name }).id
+        })
+      })
+      v.frameView(undefined, ed.ids)
+    } else if (/\.(obj|stl|dae|glb)$/i.test(f.name)) {
       const imported = await importModel(f)
       ed.edit(() => {
         ed.ids = imported.map((spec) => ed.add(spec).id)
@@ -837,7 +901,7 @@ window.addEventListener('keydown', (e) => {
       Z: e.shiftKey ? 'redo' : 'undo',
       Y: 'redo',
       A: 'all',
-      S: 'save',
+      S: e.shiftKey ? 'saveAs' : 'save',
       O: 'open',
       N: 'new',
       D: 'copy',

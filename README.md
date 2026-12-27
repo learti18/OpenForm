@@ -1,12 +1,14 @@
 # OpenForm
 
-A free, local 3D modeling editor built in TypeScript with Three.js and Manifold. Sketch a face, extrude it, cut openings and export solids or measured sections. This is an independent open-source project. It contains no SketchUp program code, artwork, file readers or SDK.
+OpenForm is a free 3D modeler for Windows and the web. Its Rust desktop application embeds an offline TypeScript, Three.js and Manifold editor. Sketch a face, extrude it, cut openings and export solids or measured sections. This is an independent open-source project. It contains no SketchUp program code, artwork, file readers or SDK.
 
 ![OpenForm showing the editable Cedar House example](docs/editor.png)
 
 ## Use the editor
 
-If you have the offline build, open `index.html` from its extracted folder in a desktop browser with WebGL 2 enabled. There is no account, subscription, installer or runtime server. The font, icons, textures and geometry kernel are bundled or generated locally. Chrome on Windows is the tested desktop environment.
+For Windows x64, use the portable ZIP or the per-user installer from [Windows builds](https://github.com/learti18/OpenForm/actions/workflows/windows.yml). The portable build runs as `OpenForm.exe` after extraction. It uses the Microsoft Edge WebView2 runtime and WebGL 2. Binaries are unsigned. The installer adds a Start menu shortcut and registers OpenForm as an option for opening `.openform` documents.
+
+For the browser version, open `index.html` from its extracted folder in a desktop browser with WebGL 2 enabled. There is no account, subscription, installer or runtime server. The font, icons, textures and geometry kernel are bundled or generated locally. Chrome on Windows is the tested desktop environment.
 
 Use **File → New model** for a blank document. Press **R**, pick a point, type `4,3` and press Enter. Press **P**, click the face and enter `2.5`. Press **F** to frame it. Save an editable copy with **Ctrl+S**.
 
@@ -23,21 +25,33 @@ npm run dev
 
 Use the local URL printed by Vite. To create an offline file, run `npm run build` and open `dist/index.html`. The build regenerates license notices from the locked packages. Source work does not require a SketchUp installation.
 
-## What works in 0.1
+For a Windows desktop build, install the Rust MSVC toolchain (1.93 or newer), Visual Studio C++ build tools and the Windows SDK. Build the editor first. From the repository root, run
 
-- Draw on the ground or a face. Create rectangles, circular profiles, polylines, closed polygons, numeric boxes and cylinders. Snap to a grid, endpoints and midpoints.
-- Extrude, resize, move, rotate, scale and repeat parts. Create wall rings, tapered or twisted solids, and revolved shapes. Combine solids with union, subtraction or intersection.
-- Inspect dimensions, area and volume. Assign finishes, use layers and selection groups, create linked instances and save camera views.
+```powershell
+npm run build
+cargo test --locked --release --manifest-path desktop/Cargo.toml
+cargo build --locked --release --manifest-path desktop/Cargo.toml
+.\desktop\target\release\openform.exe
+```
+
+The executable embeds the complete editor and needs no development server. Run `./scripts/package-windows.ps1` with PowerShell 7 to bundle notices and produce a portable ZIP. Inno Setup 6 enables the installer.
+
+## What works in 0.2
+
+- Draw on the ground or a face. Create rectangles, circular profiles, arcs, polylines, regular and freeform polygons, numeric boxes and cylinders. Snap to a grid, endpoints and midpoints.
+- Extrude, resize, move, rotate, scale and repeat parts. Create wall rings, tapered or twisted solids, revolved shapes and profile sweeps along open paths. Stitch coplanar lines into faces or split a flat face with a chord. Combine solids with union, subtraction or intersection.
+- Inspect dimensions, area and volume. Paint individual faces or whole parts, use layers and selection groups, create linked instances and save camera views.
 - Work in perspective or parallel projection with orbit, pan, fit, axis-aligned views, section clipping, shadows and X-ray display.
-- Save editable JSON documents, import COLLADA, OBJ and STL, and export OBJ, STL, GLB, PNG, section SVG and parts CSV. Undo and redo are session-local.
+- Save editable JSON documents, import GLB, COLLADA, OBJ and STL, and export OBJ, STL, GLB, PNG, section SVG and parts CSV. Undo and redo are session-local.
+- Windows adds native file dialogs, atomic writes, a recovery file, Rust solid inspection and partial ASCII DXF import and export.
 
 ## Current limits
 
-This release is for small and medium desktop modeling projects. Test your actual work before adopting it. Models are made of independent parts. A line drawn across a solid does not automatically split its faces. Groups are single-level selection sets. Materials apply to a part. Mesh face stretching is conservative and cannot resolve arbitrary topology changes. There is no general constraint solver, shared editing, native SKP or DWG support, extension API, full drawing-sheet system or native desktop installer.
+This release is for small and medium desktop modeling projects. Test your actual work before adopting it. Models are made of independent parts. Automatic splitting is limited to coplanar flat sketches. Groups are single-level selection sets. Face painting is preserved on matching topology but replacement meshes do not retain face assignments. Mesh face stretching is conservative and cannot resolve arbitrary topology changes. There is no general constraint solver, shared editing, native SKP or DWG support, extension API, full drawing-sheet system or signed installer.
 
 Large triangle meshes and boolean operations can block the main thread. The document reader caps layer and part counts, mesh triangles, profile complexity and file size. Browser autosave can hit storage limits well before those caps. Save files regularly. Verify export units and mesh quality before fabrication.
 
-See the [roadmap](ROADMAP.md), [contribution guide](CONTRIBUTING.md) and [architecture notes](docs/architecture.md). The repository includes GitHub-compatible issue templates, a pull request template and CI for testing and offline builds.
+See the [roadmap](ROADMAP.md), [contribution guide](CONTRIBUTING.md) and [architecture notes](docs/architecture.md). See the [workflow comparison](docs/parity.md). The repository includes GitHub-compatible issue templates, a pull request template and CI for testing and offline builds.
 
 ## License
 

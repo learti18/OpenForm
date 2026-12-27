@@ -23,12 +23,57 @@ export function gestures(ed: Editor) {
     points: Point[]
     chord?: Point
     sides?: number
+    centered?: boolean
+    startNormal?: T.Vector3
+    direction?: T.Vector3
     support?: number
     face?: number
     before: string
     original: Part[]
     px: number
     py: number
+  }
+  let centered = false
+  let lock: T.Vector3 | undefined
+  const axisName = (axis: T.Vector3) => (axis.x ? 'X' : axis.y ? 'Z' : 'Y')
+  const indicator = document.createElement('div')
+  indicator.id = 'constraint'
+  v.host.append(indicator)
+  function updateConstraint() {
+    const plane = ed.tool !== 'Move' && ed.tool !== 'Line'
+    indicator.textContent = [
+      centered ? 'From center' : '',
+      lock ? axisName(lock) + (plane ? ' normal' : ' axis') : '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
+  function constrain(d: Draft, axis: T.Vector3 | undefined) {
+    if (!d.startNormal) return
+    const prev = d.normal.clone()
+    const normal = d.startNormal.clone()
+    if (axis) {
+      if (ed.tool === 'Line') {
+        if (d.points.length > 1 && Math.abs(axis.dot(prev)) > 0.0001) {
+          const first = d.points[1]
+          const tangent = new V(first[0], 0, first[1]).applyQuaternion(d.q).normalize()
+          if (d.points.length > 2 || Math.abs(tangent.dot(axis)) > 0.999) return false
+          normal.crossVectors(tangent, axis).normalize()
+        } else if (d.points.length > 1) normal.copy(prev)
+        else if (Math.abs(axis.dot(normal)) > 0.0001) normal.set(0, 0, 1)
+      } else normal.copy(axis)
+    } else if (ed.tool === 'Line' && d.points.length > 1) normal.copy(prev)
+    if (d.points.length === 1 || ed.tool === 'Line') {
+      const q = new T.Quaternion().setFromUnitVectors(up, normal)
+      d.points = d.points.map(([x, z]) => {
+        const p = new V(x, 0, z).applyQuaternion(d.q).applyQuaternion(q.clone().invert())
+        return [p.x, p.z]
+      })
+      d.normal = normal
+      d.q = q
+      d.plane.setFromNormalAndCoplanarPoint(normal, d.base)
+    }
+    return true
   }
   let draft: Draft | undefined, down: PointerEvent | undefined
   let preview: T.Object3D | undefined, last: ((raw: string) => void) | undefined
@@ -51,6 +96,9 @@ export function gestures(ed: Editor) {
       v.sync(ed.doc, ed.ids)
     }
     reset()
+    centered = false
+    lock = undefined
+    updateConstraint()
     last = undefined
     measure.value = ''
   }
@@ -175,7 +223,14 @@ export function gestures(ed: Editor) {
         : ed.tool === 'Arc' && d.chord
           ? { ...footprint(arcPoints(d.chord, x), false), name: 'Arc' }
           : ed.tool === 'Rectangle'
-            ? { kind: 'box', name: 'Rectangle', x: x / 2, z: z / 2, w: Math.abs(x), d: Math.abs(z) }
+            ? {
+                kind: 'box',
+                name: 'Rectangle',
+                x: d.centered ? 0 : x / 2,
+                z: d.centered ? 0 : z / 2,
+                w: Math.abs(x) * (d.centered ? 2 : 1),
+                d: Math.abs(z) * (d.centered ? 2 : 1),
+              }
             : ed.tool === 'Circle'
               ? { kind: 'circle', name: 'Circle', w: round(2 * r), d: round(2 * r) }
               : footprint(close || finishLine ? d.points : points, close)
@@ -326,11 +381,21 @@ export function gestures(ed: Editor) {
     } else if (ed.tool === 'Rectangle' || ed.tool === 'Circle') {
       if (ed.tool === 'Rectangle' && b === undefined)
         throw Error('Enter width, depth. Example 4m, 2m')
-      create(shape(d, a, b ?? 0), replace)
+      create(d.centered ? shape(d, a / 2, (b ?? 0) / 2) : shape(d, a, b ?? 0), replace)
     } else if (ed.tool === 'Line') {
-      if (b === undefined) throw Error('Enter X, Y relative to the first point')
-      draw(d, new V(a, 0, b).applyQuaternion(d.q).add(d.base), true)
-    } else if (ed.tool === 'Move') modify(d, 0, new V(a, h ?? 0, b ?? 0), true)
+      if (b === undefined) {
+        const axis = lock ?? d.direction
+        if (!axis) throw Error('Move the pointer along the line first, or use an arrow key')
+        const [x, z] = d.points.at(-1)!
+        draw(d, new V(x, 0, z).applyQuaternion(d.q).add(d.base).addScaledVector(axis, a), true)
+      } else draw(d, new V(a, 0, b).applyQuaternion(d.q).add(d.base), true)
+    } else if (ed.tool === 'Move')
+      modify(
+        d,
+        0,
+        lock && b === undefined ? lock.clone().multiplyScalar(a) : new V(a, h ?? 0, b ?? 0),
+        true,
+      )
     else if (d.original.length) modify(d, a, new V(), true)
   }
   ed.applyMeasurement = (raw) => {
@@ -357,7 +422,9 @@ export function gestures(ed: Editor) {
     const hit = v.pointer(e),
       p = ed.doc.parts.find((p) => p.id === hit?.object.userData.id)
     if (ed.tool === 'Select') {
-      ed.select(p, e.shiftKey, e.altKey)
+      if (e.ctrlKey || e.metaKey) {
+        if (p && ed.ids.includes(p.id) === e.shiftKey) ed.select(p, true, e.altKey)
+      } else ed.select(p, e.shiftKey, e.altKey)
       return
     }
     if (!drawing() && !p) {
@@ -421,6 +488,8 @@ export function gestures(ed: Editor) {
       plane,
       q,
       support,
+      centered: ed.tool === 'Rectangle' && centered,
+      startNormal: normal.clone(),
       face: hit?.faceIndex ?? undefined,
       px: e.offsetX,
       py: e.offsetY,
@@ -428,19 +497,36 @@ export function gestures(ed: Editor) {
       before: ed.snapshot(),
       original: drawing() ? [] : ed.selected.map((p) => ({ ...p })),
     }
+    if (lock && drawing()) constrain(draft, lock)
   }
   function advance(e: PointerEvent, commit: boolean) {
     const d = draft!
     const hit = v.pointer(e)
     if (drawing()) {
-      const end = point(hit, ed.tool === 'Measure' ? undefined : d.plane)
-      if (end && e.shiftKey && ed.tool === 'Line') {
+      let end = point(hit, ed.tool === 'Measure' ? undefined : d.plane)
+      if (lock && ed.tool === 'Line') {
+        const [x, z] = d.points.at(-1)!
+        const start = new V(x, 0, z).applyQuaternion(d.q).add(d.base)
+        const projected = v.screen(start.clone().add(lock)).sub(v.screen(start))
+        const delta = new T.Vector2(e.offsetX, e.offsetY).sub(v.screen(start))
+        const length =
+          projected.length() > 0.01
+            ? delta.dot(projected) / projected.lengthSq()
+            : -delta.y / v.scale
+        end = start.addScaledVector(lock, ed.grid(length))
+        indicate(end, 'Axis')
+      } else if (end && e.shiftKey && ed.tool === 'Line') {
         const [x, z] = d.points.at(-1)!
         const a = end.clone().sub(d.base).applyQuaternion(d.q.clone().invert())
         if (Math.abs(a.x - x) > Math.abs(a.z - z)) a.z = z
         else a.x = x
         end.copy(a.applyQuaternion(d.q).add(d.base))
         indicate(end, 'Axis')
+      }
+      if (end && ed.tool === 'Line') {
+        const [x, z] = d.points.at(-1)!
+        const direction = end.clone().sub(new V(x, 0, z).applyQuaternion(d.q).add(d.base))
+        if (direction.lengthSq() > 1e-10) d.direction = direction.normalize()
       }
       if (end) draw(d, end, commit)
     } else {
@@ -450,7 +536,14 @@ export function gestures(ed: Editor) {
       let amount = 0
       if (ed.tool === 'Move') {
         const end = v.ray.ray.intersectPlane(d.plane, new V())
-        if (e.shiftKey) delta.y = ed.grid(-dy / v.scale)
+        if (lock) {
+          const projected = v.screen(d.base.clone().add(lock)).sub(v.screen(d.base))
+          const value =
+            projected.length() > 0.01
+              ? (dx * projected.x + dy * projected.y) / projected.lengthSq()
+              : -dy / v.scale
+          delta.copy(lock).multiplyScalar(ed.grid(value))
+        } else if (e.shiftKey) delta.y = ed.grid(-dy / v.scale)
         else if (end) {
           delta.copy(end).sub(d.base)
           delta.set(ed.grid(delta.x), 0, ed.grid(delta.z))
@@ -544,6 +637,37 @@ export function gestures(ed: Editor) {
   })
   c.addEventListener('pointercancel', () => ed.cancel())
   window.addEventListener('keydown', (e) => {
+    if (
+      document.querySelector('dialog[open]') ||
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLSelectElement ||
+      e.repeat
+    )
+      return
+    if (e.key === 'Control' && ed.tool === 'Rectangle') {
+      centered = !centered
+      if (draft) draft.centered = centered
+      updateConstraint()
+    }
+    if (e.key.startsWith('Arrow') && (drawing() || ed.tool === 'Move') && ed.tool !== 'Measure') {
+      e.preventDefault()
+      let next =
+        e.key === 'ArrowRight'
+          ? new V(1, 0, 0)
+          : e.key === 'ArrowLeft'
+            ? new V(0, 0, 1)
+            : e.key === 'ArrowUp'
+              ? up.clone()
+              : undefined
+      if (next && lock?.equals(next)) next = undefined
+      if (draft && drawing() && constrain(draft, next) === false) {
+        notice('The line must stay in the current sketch plane')
+        return
+      }
+      lock = next
+      updateConstraint()
+      return
+    }
     if (
       e.key === 'Enter' &&
       document.activeElement === document.body &&

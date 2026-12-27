@@ -1,10 +1,12 @@
-# OpenForm 0.1 user guide
+# OpenForm 0.2 user guide
 
 ## Start and save
 
-Open the built `index.html` with a desktop browser that supports WebGL 2. No server, login, extension or internet connection is needed after building. The first launch displays Cedar House. Click objects to inspect how it was made. Expand folders in **Outliner** to select individual parts. The eye hides a layer. **File → New model** clears the workspace after confirmation. **File → Load Cedar House** brings back the original example.
+On Windows, extract the portable ZIP and launch `OpenForm.exe`. Alternatively, use the unsigned per-user installer. Windows requires the Microsoft Edge WebView2 runtime and WebGL 2. OpenForm runs independently of SketchUp.
 
-Click the title to rename the document. Save with **Ctrl+S** to download an editable `.openform` file. **File → Open or import** restores that file or adds a DAE, STL or OBJ. Save before opening a different project. The last workspace is stored in this browser when local storage is available. Storage quotas, private browsing, moving the HTML file or clearing browser data can remove access to this copy. Always keep an explicit file for important work. History lasts for the current session.
+In the web edition, open the built `index.html` with a desktop browser that supports WebGL 2. No server, login, extension or internet connection is needed after building. The first launch displays Cedar House. Click objects to inspect how it was made. Expand folders in **Layers** to select individual parts. The eye hides a layer. **File → New model** clears the workspace after confirmation. **File → Load Cedar House** brings back the original example.
+
+Click the title to rename the document. Save with **Ctrl+S**. On Windows, choose a destination the first time. Save again to update the same file. **Ctrl+Shift+S** chooses a different file. After an undo, redo or project switch, OpenForm asks for the destination again. A recovery copy is stored in `%LOCALAPPDATA%\OpenForm\recovery.openform`. The web version downloads an editable `.openform` file. **File → Open or import** restores that file or adds a GLB, DAE, STL or OBJ. Save before opening a different project. In the web edition the last workspace is stored in this browser when local storage is available. Storage quotas, private browsing, moving the HTML file or clearing browser data can remove access to this copy. Always keep an explicit file for important work. History lasts for the current session.
 
 ## Make a room with a window
 
@@ -21,15 +23,18 @@ Click the title to rename the document. Save with **Ctrl+S** to download an edit
 
 | Command | How to use it |
 | --- | --- |
-| Space | Select. Shift-click adds or removes. Drag a window around object centers. Alt-click picks a single group member. |
-| R | Rectangle. Click the start, then the opposite corner, or type signed width and depth separated by a comma. |
+| Space | Select. Shift-click toggles. Ctrl-click adds. Ctrl+Shift-click removes. Drag a window around object centers. Alt-click picks a single group member. |
+| R | Rectangle. Tap Ctrl to switch between corner and center starts. Click the start, then the opposite corner, or type signed width and depth separated by a comma. |
 | C | Circle. Pick the center, then set a radius. Circles use 64 sides. |
 | L | Line. Click consecutive points. Hold Shift to constrain a segment. Return to the first point to close a face. Enter finishes an open polyline. Typed pairs are relative to the first point. |
+| A | Arc. Click two endpoints and a bulge, or type a chord and then a signed bulge. |
+| G | Regular polygon. Pick a center and type `2m,8` for an octagon with a 2 m radius. |
+| Ctrl+K | Find a tool or command. Use the up and down arrows, then Enter. |
 | P | Push/Pull. Click or drag a face along its normal. Enter a signed distance. Inward pulls on fresh profiles can remove material. |
 | M | Move. Drag horizontally or hold Shift to lift. For an exact translation, pick a part and enter X, Y, Z offsets, e.g. `0, 0, 40cm`. |
 | Q | Rotate in plan. Drag left or right or enter degrees. Use **Tools → Rotate around axis** to tilt a part or selection. |
 | S | Uniform scale. Pick a part and enter a positive factor. Use Properties to change one dimension. |
-| B | Paint. Select a swatch, then a part. A swatch applies immediately to a selection. Alt-click with Paint to sample a finish. |
+| B | Paint. Select a swatch and click a face. Shift-click paints the entire part. In Select mode a swatch applies immediately to the selection. Alt-click with Paint to sample a finish. |
 | E | Erase an object. Undo with Ctrl+Z. |
 | T | Measure between two points. The ruler in **Properties** shows live world-aligned selection dimensions. |
 | O, H, Z | Orbit, pan and zoom. Middle-drag orbits, right-drag pans and the wheel zooms. |
@@ -43,6 +48,16 @@ Click the title to rename the document. Save with **Ctrl+S** to download an edit
 The ground uses X and Y, with Z for height. The base center anchors each part. Drawing on a surface uses its local axes. In a blank front or side view, the origin plane faces the camera. The magnet toggles snapping. Change the step in the status bar or choose **Off**. Watch for endpoint and midpoint indicators.
 
 Lengths default to meters. Examples include `1.2`, `1200 mm`, `120 cm`, `4 ft`, `48 in`, `4'` and `48"`. Use a decimal point, one unit per value, and commas between dimensions. The display rounds to 0.00001 m. For precise starts, use the numeric box or cylinder dialog. Position can also be set after creation in **Properties**.
+
+### Axis constraints and sketch faces
+
+Right, Left and Up lock X, Y and Z respectively. Down releases the lock. For rectangles, circles and polygons the chosen axis is the normal to the drawing plane. For Line and Move it is the direction. Type one distance for a constrained line. The tool also accepts X, Y pairs from the first sketch point.
+
+To create a face from separate segments, end each line with Enter. Meeting endpoints on one sketch plane close a region. A chord across a flat rectangle can split it into two profiles. For explicit joining, select coplanar lines and use **Tools → Create faces from edges**. Nested holes and arbitrary intersecting solid surfaces need solid operations.
+
+To make trim, draw a rectangular section and a separate open polyline, then select both and choose **Tools → Profile tools → Follow path**. The section is centered on the path. Corners use miter joints. Both inputs are replaced, so duplicate source geometry first if needed.
+
+On Windows, select one solid and use **Tools → Inspect solid**. Check boundary edges, inconsistent winding, non-manifold edges and degenerate triangles. Clean edge counts do not rule out self-intersection.
 
 ## Work with assemblies
 
@@ -66,7 +81,8 @@ Start a blank document in OpenForm and choose **File → Open or import**. Choos
 | COLLADA (DAE) | Import static mesh geometry with transforms and first material color per mesh. External textures are ignored. |
 | OBJ | Geometry in meters, Y up. Import reads mesh faces. Separate MTL files and textures are ignored. |
 | STL | Triangles in millimeters, Z up. OpenForm performs the conversion in both directions. |
-| GLB | Export with materials in meters, Y up. |
+| GLB | Static mesh import and export in meters, Y up. Embed resources. Import uses base colors and discards texture maps and animation. |
+| DXF | Windows only. ASCII LINE and 3DFACE geometry. Export uses millimeters and Z up. Import groups triangles by layer, converts common declared units and assumes millimeters for unitless files. Blocks, curves, text, dimensions and other entities are skipped. |
 | PNG | Current WebGL canvas with transparent background. HTML controls and dimension overlays are excluded. |
 | SVG | Section lines and overall measurements of visible parts, with a physical scale of 1:100. |
 | CSV | Visible part quantities grouped by layer, name, kind, finish and local dimensions in mm. Irregular parts use their bounding dimensions. |

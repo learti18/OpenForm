@@ -1,6 +1,6 @@
 # Roadmap
 
-The long-term goal is a general free modeling editor. This is a proposed backlog. Changes should be tied to a repeatable modeling task.
+See the [workflow comparison](docs/parity.md) for tested behavior and outstanding differences from SketchUp. The long-term goal is a free, general-purpose editor. This is a proposed backlog. Changes should be tied to a repeatable modeling task.
 
 ## Good first contributions
 
@@ -12,15 +12,15 @@ The long-term goal is a general free modeling editor. This is a proposed backlog
 
 ## Geometry and editing priorities
 
-1. Add a half-edge representation for shared vertices, edge splitting and automatic face creation in connected sketches. Preserve the independent part workflow and provide file migration.
-2. Support arcs, tangents, parallel and perpendicular inference, axis locking and edit-in-place measurements. Test endpoint behavior at different zoom levels.
-3. Add a section and path sweep with stable orientation through corners. Then develop bevels, fillets, shell operations and topology checks.
-4. Give groups nested transforms and persistent component definitions, with a clear rule for which overrides are local. Support per-face materials and UV mapping.
+1. Extend planar region extraction to persistent shared edges and vertices across 3D faces. Preserve the independent part workflow and provide file migration.
+2. Add tangent, parallel and perpendicular inference, parameter editing for arcs, and edit-in-place measurements. Test endpoint behavior at different zoom levels.
+3. Extend the existing planar path sweep to closed loops and nonplanar paths. Then develop bevels, fillets, shell operations and topology checks.
+4. Give groups nested transforms and persistent component definitions, with a clear rule for which overrides are local. Retain per-face materials through topology changes and add UV tools.
 5. Move tessellation, imports and solid operations to workers. Benchmark viewport latency and memory on versioned, redistributable models. Replace full-document snapshots with reversible commands.
 
 ## Interoperability and distribution
 
-- Expand neutral file exchange, prioritizing GLB import, DXF drawings, IFC structure and preservation of layer and material metadata.
+- Expand neutral file exchange, prioritizing GLB materials, DXF blocks and polylines, IFC structure and preservation of layer and material metadata.
 - Evaluate native SKP interoperability separately with documented redistribution rights and independently authored test files. The existing build has no SKP dependency.
 - Add pinned, editable dimensions, page layouts, print previews and title blocks.
-- Improve accessibility and tablet workflows, run cross-browser tests and package signed desktop builds only after the offline workflow is stable.
+- Improve accessibility and tablet workflows, run cross-browser tests and sign the Windows packages and validate Mac and Linux hosts.

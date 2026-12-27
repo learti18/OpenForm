@@ -181,6 +181,7 @@ export class Editor {
   }
   load(doc: Project) {
     this.cancel()
+    if (desktop) void native('detach').catch(notice)
     const before = this.snapshot()
     this.history.doc = doc
     this.layer = doc.layers[0].name
@@ -196,6 +197,7 @@ export class Editor {
   undo(redo = false) {
     this.cancel()
     this.history.step(redo)
+    if (desktop) void native('detach').catch(notice)
     this.ids = []
     this.persist()
     this.update()

@@ -174,9 +174,9 @@ const toolIcons = [
   'Pentagon',
 ]
 const hints = [
-  'Click to select. Shift-click to add. Drag to select multiple objects.',
-  'Click vertices. Shift locks an axis. Close at the start or press Enter for a line.',
-  'Pick opposite corners or enter width, depth.',
+  'Shift toggles. Ctrl adds. Ctrl+Shift removes. Drag to select multiple objects.',
+  'Click vertices. Arrows lock direction. Close at the start or press Enter for a line.',
+  'Pick opposite corners or type width, depth. Ctrl centers. Arrows lock the plane.',
   'Pick a center, then a radius. Type a length for precision.',
   'Pull outward to extrude. Push a new profile inward to cut its supporting solid.',
   'Drag on the ground. Shift lifts vertically. Type X, Y, Z offsets.',

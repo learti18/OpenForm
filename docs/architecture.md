@@ -30,3 +30,9 @@ Edits create a pre-change JSON snapshot. Commit propagates component changes, ch
 The reader accepts up to 10,000 parts, 500 layers, 100 saved views, 1,000 points per path, 50,000 total profile vertices and 300,000 triangles per mesh. File input is capped at 65 MB. The COLLADA importer limits total triangles to 300,000 and strips external texture references. These are input limits, not performance guarantees. Snapshotting, polygon triangulation and CSG still run on the UI thread. Floating-point precision and tessellation matter for manufacturing.
 
 Unit tests exercise validation, dimensions, transforms, volume, sections and CSV grouping. Playwright tests use the built file in a clean browser profile, a real WebGL renderer, pointer and keyboard input, and actual file downloads. They inspect saved geometry and visible measurements. Verify a new format with known dimensions in both directions before describing it as round-trip capable.
+
+## Windows and connected sketches
+
+The Rust Windows host serves the built HTML from an embedded asset, restricts webview navigation to the application and resolves native calls through the event loop. See [desktop build and runtime notes](../desktop/README.md). The web edition uses localStorage and browser file downloads. The desktop edition uses a single recovery file.
+
+The topology module splits coplanar line segments at crossings and traverses directed edges to recover bounded regions. These become independent extrudable polygons. It does not maintain a global topology database. The path sweep uses miter planes in path coordinates. Optional faceFinishes store color overrides keyed by triangle index. New topology from a solid operation currently loses those overrides.

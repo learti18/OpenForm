@@ -35,3 +35,7 @@ Contributions are provided under this repository's MIT license unless a separate
 ## Maintainer setup
 
 The repository includes GitHub issue templates and a pull request template. After publishing it to a Git host, verify that Actions is enabled if using GitHub. The workflow runs with read-only repository permissions and uploads the offline HTML, licenses and guide on successful checks. Configure a required `verify` check on the main branch once the first workflow run is available. Releases should include the offline bundle and source for the same tag. No credentials or hosted service are required for normal editing.
+
+## Windows contributors
+
+Follow [the Rust build notes](desktop/README.md) for desktop setup, native tests and packaging. Include regression tests for native changes. Keep operating system access in the Rust host. Review the [workflow comparison](docs/parity.md) before claiming compatibility. The CI Windows job is separate from the web verification job.

@@ -1,0 +1,31 @@
+# Workflow comparison
+
+OpenForm 0.2 is an independent, incomplete alternative to SketchUp. A corresponding command can behave differently. The acceptance criteria below describe specific test models. No percentage represents parity.
+
+## Reference
+
+The reference was SketchUp for Windows 25.0.571 using a new Simple Meters document. Selection modifier behavior, rectangle center selection, plane locks and line inference prompts were checked in the installed editor. Public [shape drawing](https://help.sketchup.com/en/sketchup/drawing-basic-shapes), [Push/Pull](https://help.sketchup.com/en/sketchup/pushing-and-pulling-shapes-3d) and [COLLADA](https://help.sketchup.com/en/sketchup/importing-and-exporting-collada-files) guides inform the workflows. The automated tests run in OpenForm. They do not drive SketchUp or certify round-trip equivalence with third-party software.
+
+| Workflow | Implemented in OpenForm | Missing or unverified |
+| --- | --- | --- |
+| Draw and infer | Ground and face work planes, Ctrl-centered rectangles, arrow locks, vertex and midpoint snapping, circles, arcs and regular polygons | Tangent and parallel inference, freehand, point tracking, all inference combinations, editable parametric arcs |
+| Connected sketches | Coplanar edges form regions. A chord splits a flat face. Intersections preserve loose segments. | Arbitrary connected 3D topology, nested holes and merging faces by erasing edges |
+| Direct modeling | Push/Pull on boxes and profile caps, planar mesh stretch, inward profile cuts, offset wall rings, taper and twist | General offset tool, bevels, sculpting, healing, repeated and multi-face operations |
+| Sweeps | Selected profile follows open planar paths with miter joints and a stable up axis | Nonplanar and closed paths, arbitrary section anchoring and collision resolution |
+| Selection and organization | Shift toggle, Ctrl add, Ctrl+Shift remove, arrays, layers, grouped selection, linked geometry and paint | Nested groups, editing in context, dynamic components, libraries, visibility inheritance |
+| Surface appearance | Swatches, custom colors, face painting, selection dimensions, shadows, X-ray and clipping | UV editing, imported texture maps, photographic environments, sun studies, style editor |
+| Documentation | Saved views, section SVG, quantity CSV, view PNG | Persistent leaders, annotations, text geometry, layout sheets, animation and dimension styles |
+| Interchange | OpenForm JSON, OBJ, GLB, STL, static DAE import. Windows supports ASCII DXF LINE and 3DFACE. | Native SKP and DWG, IFC/BIM, complete DXF entities, scene hierarchies, round-trip material fidelity |
+| Desktop | Windows x64 Rust host, model recovery, native file dialogs, solid inspection, portable and setup builds | Signed distribution, native macOS and Linux builds, extension SDK, large-scene budgets and accessibility audit |
+
+## Acceptance examples
+
+- Reopen a 4 by 3 by 2.5 meter block, check its volume is 30 cubic meters and undo the extrusion.
+- Cut a window through a wall ring, retain the far wall, verify the volume and export a section and grouped part list.
+- With Line, complete an arc using a chord. Draw a separate diagonal across a rectangle and edit the resulting triangles independently.
+- Sweep a 0.4 by 0.5 meter section around a 5 plus 2 meter right angle. Expect 1.4 cubic meters and exactly two adjacent triangles per undirected edge.
+- Paint one cap of an octagonal extrusion. Reopen the saved file and check that the opposite cap and side materials have not changed.
+- Import a centimeter-scale COLLADA scene with repeated nested instances and compare the measured extents. Never retrieve sidecar resources from the network.
+- Inspect a tetrahedron, reverse a triangle, add an extra triangle, and check orientation and non-manifold counts separately.
+
+See [browser workflows](../tests/browser/modeling.spec.ts), [unit tests](../tests/unit), [native mesh tests](../desktop/src/lib.rs), [DXF tests](../desktop/src/dxf.rs) and [desktop session tests](../desktop/src/main.rs).

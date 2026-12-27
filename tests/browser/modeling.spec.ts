@@ -383,3 +383,74 @@ test('a chord partitions an existing face into two parts', async ({ page }) => {
   await page.keyboard.press('Control+z')
   expect((await model(page)).parts[0].kind).toBe('box')
 })
+
+test('rectangle center, axis-constrained move and a vertical line have exact dimensions', async ({
+  page,
+}) => {
+  await click(page, 'Projection')
+  await click(page, 'view:Top')
+  await page.keyboard.press('r')
+  await page.keyboard.press('Control')
+  await expect(page.locator('#constraint')).toContainText('From center')
+  await page.mouse.click(609, 460)
+  await enter(page, '4,2')
+  let [part] = (await model(page)).parts
+  expect(part.w).toBe(4)
+  expect(part.d).toBe(2)
+  expect(Math.abs(part.x)).toBeLessThan(0.2)
+  await page.keyboard.press('m')
+  await page.mouse.click(609, 460)
+  await page.keyboard.press('ArrowUp')
+  await enter(page, '2.5')
+  expect((await model(page)).parts[0].y).toBeCloseTo(2.5)
+  await click(page, 'Projection')
+  await click(page, 'view:Home')
+  await page.keyboard.press('l')
+  await page.mouse.click(600, 450)
+  await page.keyboard.press('ArrowUp')
+  await enter(page, '3')
+  await page.keyboard.press('Enter')
+  const line = (await model(page)).parts[1]
+  expect(line.kind).toBe('line')
+  expect(line.d).toBe(3)
+})
+test('GLB reopens at the same dimensions and position', async ({ page }) => {
+  await box(page, '1,2,3', '4,5,6')
+  const waiting = page.waitForEvent('download')
+  await click(page, 'Export')
+  await click(page, 'glb')
+  const item = await waiting
+  const buffer = await readFile(await item.path())
+  await page.keyboard.press('Control+a')
+  await page.keyboard.press('Delete')
+  await page
+    .locator('#file')
+    .setInputFiles({ name: 'sample.glb', mimeType: 'model/gltf-binary', buffer })
+  await expect.poll(async () => (await model(page)).parts.length).toBe(1)
+  expect((await model(page)).parts[0]).toMatchObject({
+    kind: 'mesh',
+    x: 4,
+    z: 5,
+    y: 6,
+    w: 1,
+    d: 2,
+    h: 3,
+  })
+})
+test('sweep profile around a polyline using the tools menu', async ({ page }) => {
+  await click(page, 'Projection')
+  await click(page, 'view:Top')
+  await page.keyboard.press('r')
+  await page.mouse.click(300, 300)
+  await enter(page, '0.4,0.5')
+  await page.keyboard.press('l')
+  await page.mouse.click(500, 500)
+  await enter(page, '5,0')
+  await enter(page, '5,2')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Control+a')
+  await click(page, 'Tools')
+  await click(page, 'Profiles')
+  await click(page, 'follow')
+  await expect(page.locator('.metrics')).toContainText('1.4 m³')
+})

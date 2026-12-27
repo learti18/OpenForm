@@ -4,6 +4,7 @@ import * as T from 'three'
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js'
 import { STLExporter } from 'three/addons/exporters/STLExporter.js'
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { ColladaLoader } from 'three/addons/loaders/ColladaLoader.js'
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js'
 import { STLLoader } from 'three/addons/loaders/STLLoader.js'
@@ -69,23 +70,39 @@ export async function importModel(file: File) {
     const mesh = new STLLoader().parse(await file.arrayBuffer())
     mesh.rotateX(-Math.PI / 2).scale(0.001, 0.001, 0.001)
     load(mesh, file.name)
-  } else if (/\.dae$/i.test(file.name)) {
-    // Resolve instances and units locally. Never request referenced textures.
-    const xml = new DOMParser().parseFromString(await file.text(), 'application/xml')
-    if (xml.documentElement.localName !== 'COLLADA' || xml.querySelector('parsererror'))
-      throw Error('Invalid COLLADA file')
-    xml
-      .querySelectorAll('library_images,texture,library_animations,library_animation_clips')
-      .forEach((n) => n.remove())
-    const manager = new T.LoadingManager()
-    manager.setURLModifier(() => {
-      throw Error('External COLLADA resource blocked')
-    })
-    const result = new ColladaLoader(manager).parse(new XMLSerializer().serializeToString(xml), '')
-    if (!result) throw Error('No COLLADA scene found')
-    result.scene.updateMatrixWorld(true)
+  } else if (/\.(dae|glb)$/i.test(file.name)) {
+    let root: T.Object3D
+    if (/\.glb$/i.test(file.name)) {
+      const manager = new T.LoadingManager()
+      manager.setURLModifier((url) => {
+        if (url.startsWith('data:') || url.startsWith('blob:')) return url
+        throw Error('Use a self-contained GLB with embedded resources')
+      })
+      const loader = new GLTFLoader(manager)
+      const gltf = await loader.parseAsync(await file.arrayBuffer(), '')
+      root = gltf.scene
+    } else {
+      // Resolve instances and units locally. Never request referenced textures.
+      const xml = new DOMParser().parseFromString(await file.text(), 'application/xml')
+      if (xml.documentElement.localName !== 'COLLADA' || xml.querySelector('parsererror'))
+        throw Error('Invalid COLLADA file')
+      xml
+        .querySelectorAll('library_images,texture,library_animations,library_animation_clips')
+        .forEach((n) => n.remove())
+      const manager = new T.LoadingManager()
+      manager.setURLModifier(() => {
+        throw Error('External COLLADA resource blocked')
+      })
+      const result = new ColladaLoader(manager).parse(
+        new XMLSerializer().serializeToString(xml),
+        '',
+      )
+      if (!result) throw Error('No COLLADA scene found')
+      root = result.scene
+    }
+    root.updateMatrixWorld(true)
     let triangles = 0
-    result.scene.traverseVisible((object) => {
+    root.traverseVisible((object) => {
       if (!(object instanceof T.Mesh)) return
       const source = object.geometry as T.BufferGeometry
       const g = source.index ? source.toNonIndexed() : source.clone()

@@ -825,6 +825,19 @@ dialog input[type='color'] {
   }
 }
 
+#constraint:not(:empty) {
+  position: absolute;
+  top: 63px;
+  left: 18px;
+  background: #fff5dd;
+  border: 1px solid #b87c21;
+  color: #754412;
+  border-radius: 5px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+}
 #dimensions {
   position: absolute;
   inset: 0;
