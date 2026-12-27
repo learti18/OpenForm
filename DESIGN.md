@@ -1,0 +1,2 @@
+# Editor design
+A desktop modeling workspace used at a desk in daylight. A pale drafting surface keeps the ground grid visible and gives dark outlines and contact shadows room to describe shape. Architectural material samples carry real finishes into the inspector. Use Inter for compact controls, tabular digits for lengths and blue for active tools and primary actions. Use distinct red, green and blue world axes. Keep view tools near the viewport and contextual instructions at the bottom. The document takes precedence over panels on compact screens.

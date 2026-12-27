@@ -1,0 +1,302 @@
+import {
+  History,
+  parseProject,
+  empty,
+  type Part,
+  addPart,
+  white,
+  snap,
+  type Project,
+} from './model'
+import { villa } from './example'
+import { View } from './view'
+import { combine } from './solids'
+import { position, place, up, orient } from './geometry'
+import * as T from 'three'
+export const $ = <E extends HTMLElement = HTMLElement>(id: string) =>
+  document.getElementById(id) as E
+export const storageKey = 'openform.v1.model'
+export const tools = [
+  'Select',
+  'Line',
+  'Rectangle',
+  'Circle',
+  'Push/Pull',
+  'Move',
+  'Rotate',
+  'Scale',
+  'Paint',
+  'Eraser',
+  'Measure',
+  'Orbit',
+  'Pan',
+  'Zoom',
+] as const
+export type Tool = (typeof tools)[number]
+export const keys = ['Space', 'L', 'R', 'C', 'P', 'M', 'Q', 'S', 'B', 'E', 'T', 'O', 'H', 'Z']
+let timer = 0
+export function notice(message: unknown) {
+  $('notice').textContent = message instanceof Error ? message.message : String(message)
+  clearTimeout(timer)
+  timer = window.setTimeout(() => ($('notice').textContent = ''), 3600)
+}
+export const measure = $<HTMLInputElement>('measure')
+function initial() {
+  try {
+    const raw = localStorage.getItem(storageKey)
+    if (raw) return parseProject(raw)
+  } catch {
+    notice('Could not restore the last document. Save a file before closing.')
+  }
+  return villa()
+}
+export class Editor {
+  history = new History(initial())
+  view = new View($('viewport'), $('cube'))
+  ids: number[] = []
+  layer = this.doc.layers[0].name
+  finish = white
+  tool: Tool = 'Select'
+  spacing = 0.1
+  saved = true
+  refresh = () => {}
+  cancel = () => {}
+  applyMeasurement = (_raw: string) => {}
+  get doc() {
+    return this.history.doc
+  }
+  get selected() {
+    const map = new Map(this.doc.parts.map((p) => [p.id, p]))
+    return this.ids.map((i) => map.get(i)).filter((p): p is Part => !!p)
+  }
+  get visible() {
+    return this.doc.parts.filter((p) =>
+      this.doc.layers.some((l) => l.name === p.layer && !l.hidden),
+    )
+  }
+  grid(n: number) {
+    return snap(n, this.spacing)
+  }
+  snapshot() {
+    return JSON.stringify(this.doc)
+  }
+  update() {
+    const ids = new Set(this.visible.map((p) => p.id))
+    this.ids = this.ids.filter((i) => ids.has(i))
+    if (!this.doc.layers.some((l) => l.name === this.layer)) this.layer = this.doc.layers[0].name
+    this.view.sync(this.doc, this.ids)
+    this.refresh()
+  }
+  persist() {
+    try {
+      localStorage.setItem(storageKey, this.snapshot())
+      this.saved = true
+    } catch {
+      this.saved = false
+      notice('Autosave unavailable. Save an OpenForm file to keep changes.')
+    }
+  }
+  commit(before: string, syncLinks = true) {
+    if (syncLinks && this.doc.parts.some((p) => p.component)) {
+      const original: Project = JSON.parse(before)
+      const old = new Map(original.parts.map((p) => [p.id, p]))
+      const changed = new Map<number, Part>()
+      for (const part of this.doc.parts) {
+        const prev = old.get(part.id)
+        if (!part.component || prev?.component !== part.component) continue
+        if (
+          part.w !== prev.w ||
+          part.h !== prev.h ||
+          part.d !== prev.d ||
+          part.finish !== prev.finish ||
+          JSON.stringify(part.triangles) !== JSON.stringify(prev.triangles)
+        )
+          changed.set(part.component, part)
+      }
+      for (const p of this.doc.parts) {
+        const src = p.component && changed.get(p.component)
+        if (src && src.kind === p.kind) {
+          const { w, h, d, finish, triangles, points } = src
+          Object.assign(p, { w, h, d, finish, triangles, points })
+        }
+      }
+    }
+    try {
+      parseProject(this.snapshot())
+    } catch {
+      this.history.doc = JSON.parse(before)
+      this.update()
+      throw Error('Change exceeds document limits or has invalid dimensions')
+    }
+    this.history.record(before)
+    this.persist()
+    this.update()
+  }
+  edit(fn: () => void) {
+    this.cancel()
+    const before = this.snapshot()
+    try {
+      fn()
+      this.commit(before)
+    } catch (e) {
+      this.history.doc = JSON.parse(before)
+      this.update()
+      notice(e)
+    }
+  }
+  load(doc: Project) {
+    this.cancel()
+    const before = this.snapshot()
+    this.history.doc = doc
+    this.layer = doc.layers[0].name
+    this.ids = []
+    this.tool = 'Select'
+    this.view.section = undefined
+    this.commit(before, false)
+    this.view.frameView('Home')
+  }
+  start(blank = true) {
+    this.load(blank ? empty() : villa())
+  }
+  undo(redo = false) {
+    this.cancel()
+    this.history.step(redo)
+    this.ids = []
+    this.persist()
+    this.update()
+  }
+  select(p?: Part, toggle = false, single = false) {
+    const ids =
+      p?.group && !single
+        ? this.visible.filter((x) => x.group === p.group).map((x) => x.id)
+        : p
+          ? [p.id]
+          : []
+    if (!toggle) this.ids = ids
+    else if (p && this.ids.includes(p.id)) this.ids = this.ids.filter((i) => !ids.includes(i))
+    else this.ids = [...new Set([...this.ids, ...ids])]
+    this.update()
+  }
+  setTool(t: Tool) {
+    this.cancel()
+    this.tool = t
+    this.view.controls.mouseButtons.LEFT =
+      t === 'Orbit'
+        ? T.MOUSE.ROTATE
+        : t === 'Pan'
+          ? T.MOUSE.PAN
+          : t === 'Zoom'
+            ? T.MOUSE.DOLLY
+            : null
+    this.view.canvas.style.cursor =
+      t === 'Select'
+        ? 'default'
+        : t === 'Pan' || t === 'Orbit'
+          ? 'grab'
+          : t === 'Zoom'
+            ? 'zoom-in'
+            : 'crosshair'
+    this.refresh()
+  }
+  add(spec: Partial<Part>) {
+    this.doc.layers.find((l) => l.name === this.layer)!.hidden = false
+    return addPart(this.doc, { layer: this.layer, finish: this.finish, ...spec })
+  }
+  remove() {
+    this.doc.parts = this.doc.parts.filter((p) => !this.ids.includes(p.id))
+    this.ids = []
+  }
+  linkedCopy() {
+    if (!this.selected.length) throw Error('Select parts to create linked copies')
+    let link = Math.max(0, ...this.doc.parts.map((p) => p.component ?? 0))
+    for (const p of this.selected) p.component ??= ++link
+    this.duplicate()
+  }
+  duplicate(n = 1, delta = new T.Vector3(0.5, 0, 0.5)) {
+    const parts = this.selected
+    if (!parts.length) throw Error('Select objects to duplicate')
+    if (
+      !Number.isInteger(n) ||
+      n < 1 ||
+      n > 200 ||
+      n * parts.length + this.doc.parts.length > 10000
+    )
+      throw Error('Choose 1–200 copies within the 10,000 part limit')
+    this.ids = []
+    let group = Math.max(0, ...this.doc.parts.map((p) => p.group ?? 0))
+    for (let i = 1; i <= n; i++) {
+      const groups = new Map<number, number>()
+      for (const part of parts) {
+        const { id, ...spec } = part
+        if (spec.group) {
+          if (!groups.has(spec.group)) groups.set(spec.group, ++group)
+          spec.group = groups.get(spec.group)
+        }
+        const p = addPart(this.doc, spec)
+        place(p, position(part).addScaledVector(delta, i))
+        this.ids.push(p.id)
+      }
+    }
+  }
+  async cut(target: Part, profile: Part, cutter: Part) {
+    const before = this.snapshot()
+    try {
+      const result = await combine([target, cutter], 'subtract')
+      if (this.snapshot() !== before) throw Error('Model changed during cut. Try again.')
+      this.edit(() => {
+        this.doc.parts = this.doc.parts.filter((p) => p.id !== target.id && p.id !== profile.id)
+        const p = addPart(this.doc, {
+          ...result,
+          layer: target.layer,
+          finish: target.finish,
+          name: target.name,
+          id: target.id,
+        })
+        this.ids = [p.id]
+      })
+    } catch (e) {
+      notice(e)
+    }
+  }
+  async boolean(op: 'add' | 'subtract' | 'intersect') {
+    this.cancel()
+    const before = this.snapshot()
+    const parts = this.selected
+    try {
+      const spec = await combine(parts, op)
+      if (
+        before !== this.snapshot() ||
+        parts.some((p, i) => this.ids[i] !== p.id) ||
+        parts.length !== this.ids.length
+      )
+        throw Error('Selection changed. Try the operation again.')
+      this.edit(() => {
+        this.remove()
+        this.ids = [
+          addPart(this.doc, { ...spec, layer: parts[0].layer, finish: parts[0].finish }).id,
+        ]
+      })
+    } catch (e) {
+      notice(e)
+    }
+  }
+}
+export function transform(parts: Part[], rotate: number, scale: number, delta = new T.Vector3()) {
+  if (!parts.length) return
+  const center = new T.Box3().setFromPoints(parts.map(position)).getCenter(new T.Vector3())
+  const q = new T.Quaternion().setFromAxisAngle(up, (rotate * Math.PI) / 180)
+  for (const p of parts) {
+    place(
+      p,
+      position(p).sub(center).multiplyScalar(scale).applyQuaternion(q).add(center).add(delta),
+    )
+    if (!p.q) p.angle += rotate
+    else if (rotate) {
+      p.q = q.clone().multiply(orient(p)).toArray()
+      p.angle = 0
+    }
+    p.w *= scale
+    p.h *= scale
+    p.d *= scale
+  }
+}

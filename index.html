@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OpenForm — 3D Modeler</title>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 36 36" width="33" height="33" fill="#2668f4">
+          <path d="M17.9 1 33 9.4l-6.5 3.8L18 8.5 9.6 13 3 9.4Z" />
+          <path fill="#1542c4" d="M2 11.4 8.6 15v9.5L17 29.2V36L2 27.6Z" />
+          <path d="M34 11.4 19 20v16l6.3-3.6v-9L34 18.5Z" />
+          <path
+            fill="#599aff"
+            d="m18 11 6.4 3.6-6.4 3.6-6.4-3.6zM27.7 24.7l6.3-3.6v6.5l-6.3 3.6z"
+          /></svg
+        >OpenForm
+      </div>
+      <nav id="menus"></nav>
+      <div id="project">
+        <button id="rename" title="Rename model"></button><span id="saved"></span>
+      </div>
+      <div id="actions"></div>
+    </header>
+    <main>
+      <div id="viewport">
+        <div id="cube" title="Click a cube face to align the camera"></div>
+        <div id="tools" class="floating"></div>
+        <div id="camera" class="floating"></div>
+        <div id="notice" role="status"></div>
+        <div id="pointerLabel"></div>
+        <div id="marquee"></div>
+      </div>
+      <aside><div id="side"></div></aside>
+    </main>
+    <footer>
+      <div id="hint"></div>
+      <div id="snap"></div>
+      <label id="measurement"
+        ><span>Measurements</span
+        ><input id="measure" aria-label="Measurements" placeholder="—" autocomplete="off"
+      /></label>
+    </footer>
+    <div id="popup" class="floating" hidden></div>
+    <dialog id="modal"></dialog>
+    <input type="file" id="file" hidden accept=".json,.openform,.obj,.stl,.dae" />
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

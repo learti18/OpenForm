@@ -1,0 +1,27 @@
+name: Editor checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenForm-offline
+          path: |
+            dist/index.html
+            LICENSE
+            THIRD_PARTY_NOTICES.txt
+            docs/guide.md
+            docs/room.png

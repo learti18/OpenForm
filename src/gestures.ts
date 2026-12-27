@@ -1,0 +1,503 @@
+import * as T from 'three'
+import { type Editor, measure, notice, $, transform } from './editor'
+import { lengthInMeters, footprint, round, type Part, type Point, graphite } from './model'
+import { place, position, resizeFace, up, orient, stretchPatch } from './geometry'
+import { makeObject, release } from './view'
+const V = T.Vector3
+type Hit = T.Intersection | undefined
+function normalOf(hit: Hit) {
+  if (!hit?.face) return up.clone()
+  return hit.face.normal.clone().transformDirection(hit.object.matrixWorld)
+}
+export function gestures(ed: Editor) {
+  const v = ed.view,
+    c = v.canvas,
+    tag = $('pointerLabel'),
+    marquee = $('marquee')
+  type Draft = {
+    base: T.Vector3
+    normal: T.Vector3
+    q: T.Quaternion
+    plane: T.Plane
+    points: Point[]
+    support?: number
+    face?: number
+    before: string
+    original: Part[]
+    px: number
+    py: number
+  }
+  let draft: Draft | undefined, down: PointerEvent | undefined
+  let preview: T.Object3D | undefined, last: ((raw: string) => void) | undefined
+  function clear() {
+    marker.hidden = true
+    if (preview) release(preview)
+    preview = undefined
+    tag.textContent = ''
+    marquee.style.display = 'none'
+    v.render()
+  }
+  function reset() {
+    clear()
+    draft = undefined
+    down = undefined
+  }
+  ed.cancel = () => {
+    if (draft?.original.length) {
+      ed.selected.forEach((p, i) => Object.assign(p, draft!.original[i]))
+      v.sync(ed.doc, ed.ids)
+    }
+    reset()
+    last = undefined
+    measure.value = ''
+  }
+  const marker = document.createElement('div')
+  marker.id = 'inference'
+  marker.hidden = true
+  v.host.append(marker)
+  function indicate(p: T.Vector3, kind: string) {
+    const xy = v.screen(p)
+    marker.hidden = false
+    marker.dataset.kind = kind
+    marker.style.left = xy.x + 'px'
+    marker.style.top = xy.y + 'px'
+  }
+  c.addEventListener('pointerleave', () => (marker.hidden = true))
+  function workNormal(hit: Hit) {
+    if (hit) return normalOf(hit)
+    if (Math.abs(v.ray.ray.direction.y) > 0.0001) return up.clone()
+    const dir = v.ray.ray.direction
+    return Math.abs(dir.x) > Math.abs(dir.z)
+      ? new V(-Math.sign(dir.x), 0, 0)
+      : new V(0, 0, -Math.sign(dir.z))
+  }
+  const drawing = () => ['Rectangle', 'Line', 'Circle', 'Measure'].includes(ed.tool)
+  function point(hit: Hit, plane?: T.Plane) {
+    const p = plane
+      ? v.ray.ray.intersectPlane(plane, new V())
+      : (hit?.point.clone() ?? v.ray.ray.intersectPlane(new T.Plane(workNormal(hit), 0), new V()))
+    if (!p) return
+    if (
+      plane &&
+      draft &&
+      ed.tool === 'Line' &&
+      draft.points.length >= 3 &&
+      v.screen(draft.base).distanceTo(v.screen(p)) < 9
+    ) {
+      indicate(draft.base, 'Close')
+      return draft.base
+    }
+    // Endpoints take precedence over the grid inside an eight-pixel radius.
+    if (ed.spacing && hit && (hit.object instanceof T.Mesh || hit.object instanceof T.Line)) {
+      const attr = hit.object.geometry.attributes.position
+      let closest = 8,
+        vertex: T.Vector3 | undefined
+      const pixel = v.screen(p)
+      for (let i = 0; i < attr.count && i < 12000; i++) {
+        const a = new V().fromBufferAttribute(attr, i).applyMatrix4(hit.object.matrixWorld)
+        if (plane && Math.abs(plane.distanceToPoint(a)) > 0.0001) continue
+        if (!plane && Math.abs(a.clone().sub(p).dot(normalOf(hit))) > 0.0001) continue
+        const d = v.screen(a).distanceTo(pixel)
+        if (d < closest) {
+          closest = d
+          vertex = a
+        }
+      }
+      if (vertex) {
+        if (drawing()) indicate(vertex, 'Endpoint')
+        return vertex
+      }
+      if (hit.object instanceof T.Mesh && hit.face) {
+        const face = hit.face
+        const [a, b, c] = [face.a, face.b, face.c].map((i) =>
+          new V().fromBufferAttribute(attr, i).applyMatrix4(hit.object.matrixWorld),
+        )
+        const edges = [
+          [a, b],
+          [b, c],
+          [c, a],
+        ]
+        // Skip a rectangular face's triangulation diagonal.
+        const longest = Math.max(...edges.map(([a, b]) => a.distanceTo(b)))
+        for (const [a, b] of edges) {
+          if (a.distanceTo(b) === longest) continue
+          const mid = a.clone().lerp(b, 0.5)
+          if (plane && Math.abs(plane.distanceToPoint(mid)) > 0.0001) continue
+          if (v.screen(mid).distanceTo(pixel) < 7) {
+            if (drawing()) indicate(mid, 'Midpoint')
+            return mid
+          }
+        }
+      }
+    }
+    const snapped = new V(ed.grid(p.x), ed.grid(p.y), ed.grid(p.z))
+    if (plane) plane.projectPoint(snapped, snapped)
+    else if (hit)
+      new T.Plane().setFromNormalAndCoplanarPoint(normalOf(hit), p).projectPoint(snapped, snapped)
+    if (drawing()) indicate(snapped, hit ? 'Face' : 'Grid')
+    return snapped
+  }
+  function show(p: Part) {
+    if (preview) release(preview)
+    const obj = makeObject(p)
+    const mat = obj.material as T.MeshStandardMaterial
+    mat.transparent = true
+    mat.opacity = 0.55
+    mat.depthTest = false
+    mat.color.set(0x1962ef)
+    if (obj instanceof T.Mesh)
+      obj.add(
+        new T.LineSegments(
+          new T.EdgesGeometry(obj.geometry),
+          new T.LineBasicMaterial({ color: 0x125fe4, depthTest: false }),
+        ),
+      )
+    obj.renderOrder = 10
+    obj.castShadow = false
+    preview = obj
+    v.guides.add(obj)
+    v.render()
+  }
+  function shape(d: Draft, x: number, z: number, finishLine = false) {
+    const r = Math.hypot(x, z)
+    const points = [...d.points, [x, z] as Point]
+    const close = ed.tool === 'Line' && d.points.length >= 3 && r * v.scale < 9 && !finishLine
+    const spec: Partial<Part> =
+      ed.tool === 'Rectangle'
+        ? { kind: 'box', name: 'Rectangle', x: x / 2, z: z / 2, w: Math.abs(x), d: Math.abs(z) }
+        : ed.tool === 'Circle'
+          ? { kind: 'circle', name: 'Circle', w: round(2 * r), d: round(2 * r) }
+          : footprint(close || finishLine ? d.points : points, close)
+    const p: Part = {
+      id: 0,
+      name: 'Profile',
+      layer: ed.layer,
+      kind: 'box',
+      angle: 0,
+      x: 0,
+      y: 0,
+      z: 0,
+      w: 1,
+      d: 1,
+      h: 0,
+      finish: spec.kind === 'line' ? graphite : ed.finish,
+      q: d.q.toArray(),
+      ...spec,
+    }
+    place(p, position(p).applyQuaternion(d.q).add(d.base))
+    return p
+  }
+  function create(p: Part, replace = false) {
+    if (p.kind !== 'line' && (!p.d || !p.w)) throw Error('Choose two different corners')
+    const { id, ...spec } = p
+    reset()
+    ed.edit(() => {
+      if (replace && ed.selected.length === 1) Object.assign(ed.selected[0], spec)
+      else ed.ids = [ed.add(spec).id]
+    })
+  }
+  function draw(d: Draft, end: T.Vector3, commit: boolean) {
+    if (ed.tool === 'Measure') {
+      const length = d.base.distanceTo(end)
+      measure.value = round(length) + ' m'
+      if (preview) release(preview)
+      preview = new T.Line(
+        new T.BufferGeometry().setFromPoints([d.base, end]),
+        new T.LineBasicMaterial({ color: 0x1d60ec, depthTest: false }),
+      )
+      v.guides.add(preview)
+      v.render()
+      if (commit) {
+        notice('Distance  ' + measure.value)
+        reset()
+        v.render()
+      }
+      return
+    }
+    const a = end.clone().sub(d.base).applyQuaternion(d.q.clone().invert())
+    const x = round(a.x),
+      z = round(a.z)
+    const p = shape(d, x, z)
+    measure.value =
+      ed.tool === 'Rectangle'
+        ? round(p.w) + ', ' + round(p.d)
+        : ed.tool === 'Circle'
+          ? round(p.w / 2) + ' m'
+          : round(Math.hypot(x - d.points.at(-1)![0], z - d.points.at(-1)![1])) + ' m'
+    if (!commit) {
+      show(p)
+      return
+    }
+    if (ed.tool === 'Line' && p.kind === 'line') {
+      const prev = d.points.at(-1)!
+      if (Math.hypot(x - prev[0], z - prev[1]) * v.scale < 3) {
+        if (d.points.length > 1) create(shape(d, 0, 0, true))
+        return
+      }
+      d.points.push([x, z])
+      show(p)
+      return
+    }
+    create(p)
+  }
+  function modify(d: Draft, amount: number, delta: T.Vector3, commit: boolean) {
+    const targets = ed.selected
+    targets.forEach((p, i) => Object.assign(p, d.original[i]))
+    if (ed.tool === 'Push/Pull') {
+      const p = targets[0]
+      if (p.kind !== 'mesh' && d.original[0].h === 0 && amount < 0) {
+        const support = ed.doc.parts.find((x) => x.id === d.support)
+        p.h = -amount
+        place(p, position(p).addScaledVector(d.normal, amount))
+        if (support && commit) {
+          const cutter = { ...p }
+          Object.assign(p, d.original[0])
+          reset()
+          v.sync(ed.doc, ed.ids)
+          void ed.cut(support, p, cutter)
+          return
+        }
+        measure.value = (support ? 'Cut ' : '') + round(-amount) + ' m'
+      } else {
+        if (p.kind === 'mesh') stretchPatch(p, d.face!, amount)
+        else resizeFace(p, d.normal, amount)
+        measure.value = round(amount) + ' m'
+      }
+    } else {
+      if (ed.tool === 'Scale' && amount <= 0) throw Error('Scale must be positive')
+      transform(targets, ed.tool === 'Rotate' ? amount : 0, ed.tool === 'Scale' ? amount : 1, delta)
+      measure.value =
+        ed.tool === 'Move'
+          ? [delta.x, delta.z, delta.y].map(round).join(', ')
+          : round(amount) + (ed.tool === 'Rotate' ? '°' : '×')
+    }
+    if (commit) {
+      reset()
+      ed.commit(d.before)
+    } else v.sync(ed.doc, ed.ids)
+  }
+  function exact(d: Draft, raw: string, replace = false) {
+    const values = raw.split(',').map(lengthInMeters)
+    const [a, b, h] = values
+    if (ed.tool === 'Rectangle' || ed.tool === 'Circle') {
+      if (ed.tool === 'Rectangle' && b === undefined)
+        throw Error('Enter width, depth. Example 4m, 2m')
+      create(shape(d, a, b ?? 0), replace)
+    } else if (ed.tool === 'Line') {
+      if (b === undefined) throw Error('Enter X, Y relative to the first point')
+      draw(d, new V(a, 0, b).applyQuaternion(d.q).add(d.base), true)
+    } else if (ed.tool === 'Move') modify(d, 0, new V(a, h ?? 0, b ?? 0), true)
+    else if (d.original.length) modify(d, a, new V(), true)
+  }
+  ed.applyMeasurement = (raw) => {
+    try {
+      if (draft) exact(draft, raw)
+      else if (last) last(raw)
+      else if (ed.selected.length === 1) {
+        const [w, d, h] = raw.split(',').map(lengthInMeters)
+        ed.edit(() => {
+          const p = ed.selected[0]
+          if (d === undefined) p.h = w
+          else {
+            p.w = w
+            p.d = d
+            p.h = h ?? p.h
+          }
+        })
+      } else notice('Start a tool or select a part before entering dimensions')
+    } catch (error) {
+      notice(error)
+    }
+  }
+  function start(e: PointerEvent) {
+    const hit = v.pointer(e),
+      p = ed.doc.parts.find((p) => p.id === hit?.object.userData.id)
+    if (ed.tool === 'Select') {
+      ed.select(p, e.shiftKey, e.altKey)
+      return
+    }
+    if (!drawing() && !p) {
+      notice('Click a visible object')
+      return
+    }
+    if (ed.tool === 'Eraser') {
+      ed.select(p, false, e.altKey)
+      ed.edit(() => ed.remove())
+      return
+    }
+    if (ed.tool === 'Paint') {
+      if (e.altKey) {
+        ed.finish = p!.finish
+        ed.refresh()
+        return
+      }
+      if (!ed.ids.includes(p!.id)) ed.select(p)
+      ed.edit(() => ed.selected.forEach((part) => (part.finish = ed.finish)))
+      return
+    }
+    const base = point(hit)
+    if (!base) return
+    const normal = workNormal(hit)
+    if (ed.tool === 'Push/Pull' && normal.dot(v.ray.ray.direction) > 0) normal.negate()
+    const q = new T.Quaternion().setFromUnitVectors(up, normal)
+    if (!drawing() && p) {
+      if (ed.tool === 'Push/Pull') {
+        if (!p.h && p.kind !== 'mesh') normal.copy(up).applyQuaternion(orient(p))
+        if (p.kind !== 'mesh') resizeFace({ ...p }, normal, 0)
+        ed.select(p, false, true)
+      } else if (!ed.ids.includes(p.id)) ed.select(p)
+    }
+    let support: number | undefined
+    if (ed.tool === 'Push/Pull' && p && !p.h && hit) {
+      const underneath = v.ray
+        .intersectObjects(v.models.children, false)
+        .find(
+          (h) =>
+            h.object !== hit.object &&
+            !h.object.userData.flat &&
+            h.face &&
+            Math.abs(h.distance - hit.distance) < 0.00002 &&
+            normalOf(h).dot(normal) > 0.999,
+        )
+      support = underneath?.object.userData.id
+    }
+    const plane = new T.Plane().setFromNormalAndCoplanarPoint(drawing() ? normal : up, base)
+    draft = {
+      base,
+      normal,
+      plane,
+      q,
+      support,
+      face: hit?.faceIndex ?? undefined,
+      px: e.offsetX,
+      py: e.offsetY,
+      points: [[0, 0]],
+      before: ed.snapshot(),
+      original: drawing() ? [] : ed.selected.map((p) => ({ ...p })),
+    }
+  }
+  function advance(e: PointerEvent, commit: boolean) {
+    const d = draft!
+    const hit = v.pointer(e)
+    if (drawing()) {
+      const end = point(hit, ed.tool === 'Measure' ? undefined : d.plane)
+      if (end && e.shiftKey && ed.tool === 'Line') {
+        const [x, z] = d.points.at(-1)!
+        const a = end.clone().sub(d.base).applyQuaternion(d.q.clone().invert())
+        if (Math.abs(a.x - x) > Math.abs(a.z - z)) a.z = z
+        else a.x = x
+        end.copy(a.applyQuaternion(d.q).add(d.base))
+        indicate(end, 'Axis')
+      }
+      if (end) draw(d, end, commit)
+    } else {
+      const dx = e.offsetX - d.px,
+        dy = e.offsetY - d.py
+      const delta = new V()
+      let amount = 0
+      if (ed.tool === 'Move') {
+        const end = v.ray.ray.intersectPlane(d.plane, new V())
+        if (e.shiftKey) delta.y = ed.grid(-dy / v.scale)
+        else if (end) {
+          delta.copy(end).sub(d.base)
+          delta.set(ed.grid(delta.x), 0, ed.grid(delta.z))
+        }
+      } else if (ed.tool === 'Push/Pull') {
+        const axis = v.screen(d.base.clone().add(d.normal)).sub(v.screen(d.base))
+        amount = ed.grid(
+          axis.length() < v.scale * 0.12
+            ? -dy / v.scale
+            : axis.dot(new T.Vector2(dx, dy)) / axis.lengthSq(),
+        )
+      } else if (ed.tool === 'Rotate')
+        amount = Math.round(dx / (e.shiftKey ? 1 : 5)) * (e.shiftKey ? 1 : 5)
+      else amount = Math.max(0.01, Math.round((1 + dx / 140) * 100) / 100)
+      modify(d, amount, delta, commit)
+    }
+    if (commit && !draft && ed.tool !== 'Line' && ed.tool !== 'Measure') {
+      const tool = ed.tool
+      const ids = ed.ids.join(',')
+      last = (raw) => {
+        if (tool === ed.tool && ids === ed.ids.join(',')) exact(d, raw, true)
+      }
+    }
+  }
+  c.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || ['Orbit', 'Pan', 'Zoom'].includes(ed.tool)) return
+    c.setPointerCapture(e.pointerId)
+    down = e
+    last = undefined
+    try {
+      if (draft) {
+        advance(e, true)
+        down = undefined
+        return
+      }
+      if (ed.tool !== 'Select') start(e)
+    } catch (err) {
+      ed.cancel()
+      notice(err)
+    }
+  })
+  c.addEventListener('pointermove', (e) => {
+    if (e.buttons & 6 || document.activeElement === measure) return
+    try {
+      if (draft) {
+        advance(e, false)
+        tag.textContent = measure.value
+        tag.style.left = Math.min(e.offsetX + 16, v.width - 130) + 'px'
+        tag.style.top = Math.max(5, e.offsetY - 32) + 'px'
+      } else if (drawing()) point(v.pointer(e))
+      else if (down && ed.tool === 'Select') {
+        const x = down.offsetX,
+          y = down.offsetY
+        Object.assign(marquee.style, {
+          display: 'block',
+          left: Math.min(x, e.offsetX) + 'px',
+          top: Math.min(y, e.offsetY) + 'px',
+          width: Math.abs(x - e.offsetX) + 'px',
+          height: Math.abs(y - e.offsetY) + 'px',
+        })
+      }
+    } catch (error) {
+      ed.cancel()
+      notice(error)
+    }
+  })
+  c.addEventListener('pointerup', (e) => {
+    if (!down || e.button !== 0) return
+    const drag = Math.hypot(e.offsetX - down.offsetX, e.offsetY - down.offsetY) > 5
+    try {
+      if (ed.tool === 'Select') {
+        if (drag) {
+          const bounds = new T.Box2().setFromPoints([
+            new T.Vector2(down.offsetX, down.offsetY),
+            new T.Vector2(e.offsetX, e.offsetY),
+          ])
+          const ids = e.shiftKey ? [...ed.ids] : []
+          for (const [id, o] of v.objects)
+            if (bounds.containsPoint(v.screen(new T.Box3().setFromObject(o).getCenter(new V()))))
+              ids.push(id)
+          ed.ids = [...new Set(ids)]
+          ed.update()
+        } else start(e)
+        clear()
+      } else if (draft && drag) advance(e, true)
+    } catch (err) {
+      ed.cancel()
+      notice(err)
+    }
+    down = undefined
+  })
+  c.addEventListener('pointercancel', () => ed.cancel())
+  window.addEventListener('keydown', (e) => {
+    if (
+      e.key === 'Enter' &&
+      document.activeElement === document.body &&
+      draft &&
+      ed.tool === 'Line' &&
+      draft.points.length > 1
+    )
+      create(shape(draft, 0, 0, true))
+  })
+}

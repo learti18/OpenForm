@@ -1,0 +1,329 @@
+import { test, expect, type Page } from '@playwright/test'
+import { pathToFileURL } from 'node:url'
+import { resolve } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import type { Project } from '../../src/model'
+const model = (page: Page) =>
+  page.evaluate(() => JSON.parse(localStorage.getItem('openform.v1.model')!) as Project)
+const click = (page: Page, action: string) =>
+  page
+    .locator('[data-action="' + action + '"]')
+    .first()
+    .click()
+async function enter(page: Page, value: string) {
+  await page.keyboard.type(value)
+  await page.keyboard.press('Enter')
+}
+test.beforeEach(async ({ page }) => {
+  page.on('pageerror', (err) => {
+    throw err
+  })
+  page.on('console', (m) => {
+    if (m.type() === 'error') console.error(m.text())
+  })
+  await page.goto(pathToFileURL(resolve('dist/index.html')).href)
+  await click(page, 'File')
+  await click(page, 'new')
+  await page.locator('dialog .primary').click()
+  await expect(page.locator('#rename')).toHaveText('Untitled')
+})
+async function box(page: Page, dimensions: string, at = '0,0,0', type = 'box') {
+  await click(page, 'Tools')
+  await click(page, type)
+  await page.locator('dialog input').first().fill(dimensions)
+  await page.locator('dialog input').last().fill(at)
+  await page.locator('dialog .primary').click()
+}
+test('keyboard modeling with precise measurements, undo and browser recovery', async ({ page }) => {
+  await page.keyboard.press('r')
+  await page.mouse.click(555, 420)
+  await enter(page, '4m, 3m')
+  expect((await model(page)).parts).toMatchObject([{ w: 4, d: 3, h: 0 }])
+  await page.keyboard.press('f')
+  await page.keyboard.press('p')
+  await page.mouse.click(575, 450)
+  await enter(page, '250cm')
+  expect((await model(page)).parts[0].h).toBe(2.5)
+  await page.keyboard.press('Control+z')
+  expect((await model(page)).parts[0].h).toBe(0)
+  await page.keyboard.press('Control+y')
+  await page.reload()
+  await expect(page.locator('#rename')).toHaveText('Untitled')
+  expect((await model(page)).parts[0].h).toBe(2.5)
+  await page.keyboard.press('Control+a')
+  await expect(page.locator('.metrics')).toContainText('30 m³')
+})
+test('a cylindrical through-hole changes the actual volume', async ({ page }) => {
+  await box(page, '4, 3, 2')
+  await box(page, '1, 4', '0,0,-1', 'cylinder')
+  await page.keyboard.press('Control+a')
+  await click(page, 'Solids')
+  await click(page, 'subtract')
+  await expect.poll(async () => (await model(page)).parts.length, { timeout: 10000 }).toBe(1)
+  const [part] = (await model(page)).parts
+  expect(part.kind).toBe('mesh')
+  const stats = await page.locator('.metrics').textContent()
+  expect(parseFloat(stats!.split('·')[1])).toBeCloseTo(24 - Math.PI / 2, 2)
+  await page.keyboard.press('Control+z')
+  expect((await model(page)).parts).toHaveLength(2)
+})
+test('project, STL, OBJ, GLB and PNG round trip or have valid headers', async ({ page }) => {
+  await box(page, '30cm, 20cm, 50mm')
+  for (const format of ['save', 'stl', 'obj', 'glb', 'png']) {
+    const waiting = page.waitForEvent('download')
+    if (format !== 'save') await click(page, 'Export')
+    await click(page, format)
+    const item = await waiting
+    const data = await readFile(await item.path())
+    if (format === 'glb') expect(data.toString('ascii', 0, 4)).toBe('glTF')
+    else if (format === 'png') expect(data.toString('ascii', 1, 4)).toBe('PNG')
+    else {
+      await page.keyboard.press('Control+a')
+      await page.keyboard.press('Delete')
+      await page.locator('#file').setInputFiles({
+        name: item.suggestedFilename(),
+        mimeType: 'application/octet-stream',
+        buffer: data,
+      })
+      await expect.poll(async () => (await model(page)).parts.length).toBe(1)
+      const [part] = (await model(page)).parts
+      expect(part.w).toBeCloseTo(0.3)
+      expect(part.d).toBeCloseTo(0.2)
+      expect(part.h).toBeCloseTo(0.05)
+    }
+  }
+})
+test('array, layer visibility and paint', async ({ page }) => {
+  await box(page, '1,2,3')
+  await click(page, 'paint:#cb955f')
+  await click(page, 'Edit')
+  await click(page, 'array')
+  await page.locator('dialog .primary').click()
+  const doc = await model(page)
+  expect(doc.parts.map((p) => p.x)).toEqual([0, 1, 2, 3, 4])
+  expect(doc.parts.every((p) => p.finish === '#cb955f')).toBe(true)
+  await click(page, 'hide:0')
+  expect((await model(page)).layers[0].hidden).toBe(true)
+  await expect(page.locator('.metrics')).toHaveCount(0)
+})
+
+test('push a profile into a vertical wall to cut it', async ({ page }) => {
+  await box(page, '6, 0.3, 4')
+  await click(page, 'Projection')
+  await click(page, 'view:Front')
+  await page.keyboard.press('c')
+  await page.mouse.click(590, 455)
+  await enter(page, '0.75')
+  const face = (await model(page)).parts[1]
+  expect(face.z).toBeCloseTo(0.15)
+  expect(face.w).toBe(1.5)
+  await page.keyboard.press('p')
+  await page.mouse.click(592, 455)
+  await enter(page, '-0.4')
+  await expect.poll(async () => (await model(page)).parts.length).toBe(1)
+  const [part] = (await model(page)).parts
+  expect(part.kind).toBe('mesh')
+  const stats = await page.locator('.metrics').textContent()
+  expect(parseFloat(stats!.split('·')[1])).toBeCloseTo(7.2 - Math.PI * 0.75 ** 2 * 0.3, 2)
+  await page.screenshot({ path: 'docs/opening.png' })
+})
+test('dragging, revising the size and selecting an individual part', async ({ page }) => {
+  await page.keyboard.press('r')
+  await page.mouse.move(440, 360)
+  await page.mouse.down()
+  await page.mouse.move(740, 470, { steps: 4 })
+  await page.mouse.up()
+  await enter(page, '6, 3')
+  expect((await model(page)).parts).toMatchObject([{ w: 6, d: 3 }])
+  await page.keyboard.press('f')
+  await page.keyboard.press('p')
+  await page.mouse.move(590, 453)
+  await page.mouse.down()
+  await page.mouse.move(590, 390, { steps: 4 })
+  await page.mouse.up()
+  const height = (await model(page)).parts[0].h
+  expect(height).toBeGreaterThan(0)
+  await enter(page, '2')
+  expect((await model(page)).parts[0].h).toBe(2)
+})
+
+test('linked copies share dimensions until detached', async ({ page }) => {
+  await box(page, '1,2,3')
+  await click(page, 'Edit')
+  await click(page, 'linked')
+  await page.locator('[data-field="w"]').fill('18in')
+  await page.keyboard.press('Enter')
+  expect((await model(page)).parts.map((p) => p.w)).toEqual([0.4572, 0.4572])
+  await click(page, 'unique')
+  await page.locator('[data-field="w"]').fill('2')
+  await page.keyboard.press('Enter')
+  expect((await model(page)).parts.map((p) => p.w)).toEqual([0.4572, 2])
+})
+test('union, intersection and planar stretching of a boolean mesh', async ({ page }) => {
+  await box(page, '2,2,2')
+  await box(page, '2,2,2', '1,0,0')
+  for (const op of ['intersect', 'add']) {
+    await page.keyboard.press('Control+a')
+    await click(page, 'Solids')
+    await click(page, op)
+    await expect.poll(async () => (await model(page)).parts.length).toBe(1)
+    await expect(page.locator('.metrics')).toContainText(op === 'intersect' ? '4 m³' : '12 m³')
+    if (op === 'intersect') await page.keyboard.press('Control+z')
+  }
+  await click(page, 'Projection')
+  await click(page, 'view:Front')
+  await page.keyboard.press('p')
+  await page.mouse.click(630, 465)
+  await enter(page, '0.5')
+  await expect(page.locator('.metrics')).toContainText('15 m³')
+})
+
+test('a rectangular footprint becomes an editable wall ring', async ({ page }) => {
+  await box(page, '5,4,3')
+  await click(page, 'Tools')
+  await click(page, 'Profiles')
+  await click(page, 'walls')
+  await page.locator('dialog input').first().fill('200 mm')
+  await page.locator('dialog .primary').click()
+  await expect.poll(async () => (await model(page)).parts[0].kind).toBe('mesh')
+  await expect(page.locator('.metrics')).toContainText('10.32 m³')
+  await click(page, 'dims')
+  await expect(page.locator('#dimensions text')).toHaveCount(3)
+  await click(page, 'View')
+  await click(page, 'Scenes')
+  await click(page, 'saveView')
+  await page.locator('dialog .primary').click()
+  await click(page, 'hide:0')
+  await click(page, 'View')
+  await click(page, 'Scenes')
+  await click(page, 'recall:0')
+  expect((await model(page)).layers[0].hidden).toBe(false)
+})
+test('tapered and revolved parts have predictable volumes', async ({ page }) => {
+  await box(page, '1,1,1')
+  for (const op of ['loft', 'revolve']) {
+    await click(page, 'Tools')
+    await click(page, 'Profiles')
+    await click(page, op)
+    await page.locator('dialog .primary').click()
+    await expect.poll(async () => (await model(page)).parts[0].kind).toBe('mesh')
+    const stats = await page.locator('.metrics').textContent()
+    expect(parseFloat(stats!.split('·')[1])).toBeCloseTo(
+      op === 'loft' ? (1 + 0.6 + 0.36) / 3 : Math.PI,
+      2,
+    )
+    await page.keyboard.press('Control+z')
+    await page.keyboard.press('Control+a')
+  }
+})
+
+test('line tool closes a polygon and extrudes it on a front work plane', async ({ page }) => {
+  await click(page, 'Projection')
+  await click(page, 'view:Front')
+  await page.keyboard.press('l')
+  for (const [x, y] of [
+    [430, 320],
+    [750, 320],
+    [750, 560],
+    [430, 560],
+    [430, 320],
+  ])
+    await page.mouse.click(x, y)
+  expect((await model(page)).parts[0].kind).toBe('path')
+  await page.keyboard.press('p')
+  await page.mouse.click(590, 460)
+  await enter(page, '300 mm')
+  expect((await model(page)).parts[0].h).toBe(0.3)
+})
+test('invalid imports leave the project intact', async ({ page }) => {
+  await box(page, '3,4,5')
+  const before = await model(page)
+  await page.locator('#file').setInputFiles({
+    name: 'bad.openform',
+    mimeType: 'application/json',
+    buffer: Buffer.from('{"version":3}'),
+  })
+  await expect(page.locator('#notice')).toContainText('Could not open')
+  expect(await model(page)).toEqual(before)
+})
+test('a compact layout keeps the canvas accessible and can show the inspector', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 720, height: 650 })
+  await page.reload()
+  await expect(page.locator('aside')).toBeHidden()
+  await click(page, 'panel')
+  await expect(page.locator('aside')).toBeVisible()
+  await click(page, 'panel')
+  await expect(page.locator('canvas')).toBeVisible()
+})
+
+test('Collada imports transformed instances with Z up and centimeter units offline', async ({
+  page,
+}) => {
+  const external: string[] = []
+  page.on('request', (r) => {
+    if (/^https?:/.test(r.url())) external.push(r.url())
+  })
+  const dae = `<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+ <asset><unit meter="0.01" name="centimeter"/><up_axis>Z_UP</up_axis></asset>
+ <library_images><image id="image"><init_from>https://example.invalid/material.png</init_from></image></library_images>
+ <library_geometries><geometry id="panel"><mesh>
+ <source id="p"><float_array id="a" count="9">0 0 0 200 0 0 200 0 100</float_array>
+ <technique_common><accessor source="#a" count="3" stride="3"><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source>
+ <vertices id="v"><input semantic="POSITION" source="#p"/></vertices>
+ <triangles count="1"><input semantic="VERTEX" source="#v" offset="0"/><p>0 1 2</p></triangles>
+ </mesh></geometry></library_geometries>
+ <library_visual_scenes><visual_scene id="Scene"><node id="assembly"><translate>100 0 0</translate>
+ <node id="wall"><instance_geometry url="#panel"/></node><node id="second"><translate>300 0 0</translate><instance_geometry url="#panel"/></node>
+ </node></visual_scene></library_visual_scenes><scene><instance_visual_scene url="#Scene"/></scene>
+ </COLLADA>`
+  await page.locator('#file').setInputFiles({
+    name: 'panel.dae',
+    mimeType: 'model/vnd.collada+xml',
+    buffer: Buffer.from(dae),
+  })
+  await expect.poll(async () => (await model(page)).parts.length).toBe(2)
+  const parts = (await model(page)).parts
+  expect(parts[0].w).toBeCloseTo(2)
+  expect(parts[0].h).toBeCloseTo(1)
+  expect(parts[0].x).toBeCloseTo(2)
+  expect(parts[1].x).toBeCloseTo(5)
+  expect(external).toHaveLength(0)
+})
+test('the guide creates a room, cuts a window, exports a section and quantity list', async ({
+  page,
+}) => {
+  await box(page, '5,4,3')
+  await click(page, 'Tools')
+  await click(page, 'Profiles')
+  await click(page, 'walls')
+  await page.locator('dialog input').first().fill('200 mm')
+  await page.locator('dialog .primary').click()
+  await expect.poll(async () => (await model(page)).parts[0].kind).toBe('mesh')
+  await click(page, 'Projection')
+  await click(page, 'view:Front')
+  await page.keyboard.press('c')
+  await page.mouse.click(590, 455)
+  await enter(page, '600mm')
+  await page.keyboard.press('p')
+  await page.mouse.click(590, 455)
+  await enter(page, '-250mm')
+  await expect.poll(async () => (await model(page)).parts.length).toBe(1)
+  const stats = await page.locator('.metrics').textContent()
+  expect(parseFloat(stats!.split('·')[1])).toBeCloseTo(10.32 - Math.PI * 0.6 ** 2 * 0.2, 2)
+  await click(page, 'Projection')
+  await click(page, 'view:Home')
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: 'docs/room.png' })
+  for (const format of ['plan', 'list']) {
+    const waiting = page.waitForEvent('download')
+    await click(page, 'Export')
+    await click(page, format)
+    if (format === 'plan') await page.locator('dialog .primary').click()
+    const item = await waiting
+    const content = await readFile(await item.path(), 'utf8')
+    expect(content).toContain(format === 'plan' ? '5 m</text>' : 'Offset walls')
+  }
+})

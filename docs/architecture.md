@@ -1,0 +1,32 @@
+# Architecture
+
+OpenForm is a single-page TypeScript application. Vite embeds the JavaScript, CSS, font, licenses and Manifold WebAssembly into an offline HTML file. The application owns its document independently of rendered Three.js objects. Rendering uses WebGL 2 and runs on invalidation.
+
+## Where to change things
+
+| Module | Role |
+| --- | --- |
+| `src/model.ts` | Document types, validation, units, snapping and history. |
+| `src/editor.ts` | Edit transactions, selected IDs, active layer, component propagation, persistence and async operation coordination. |
+| `src/gestures.ts` | Pointer state, snapping, numeric overrides and tool previews. |
+| `src/geometry.ts` | Profile geometry, transforms, surface and volume calculations and face stretching. |
+| `src/solids.ts` | Manifold conversions, boolean operations, offset rings, taper, twist and revolve. |
+| `src/view.ts` | Camera, framing, raycasting, clipping, lighting, overlays, selection and resource disposal. |
+| `src/finishes.ts` | Procedural swatch textures and material settings. |
+| `src/io.ts` and `src/drawings.ts` | Local file exchange, parts lists, plane intersections and section drawings. |
+| `src/ui.ts`, `src/main.ts`, `src/style.css` | Inspector, commands, menus, forms, keyboard bindings and application layout. |
+| `src/example.ts` | Generated Cedar House, using the same part records as user models. |
+
+## Document conventions
+
+A `.openform` file is a version 1 JSON object with `title`, ordered `layers`, `parts` and optional `views`. Layers have a unique name and a hidden flag. The layer name is the foreign key. Part IDs are unique positive integers within a document. The selected ID order is significant for subtraction. Group IDs select parts together. Component IDs link profile geometry, size and finish. Imported meshes and boolean results are ordinary mesh records.
+
+World coordinates are stored in meters using Three.js Y up. The user-facing X, Y, Z fields correspond to stored x, z, y. Each part uses a base center plus local dimensions w, d, h. A quaternion `q` orients a sketch plane and `angle` in degrees rotates about the local vertical. Profile points use normalized horizontal coordinates. Triangle meshes have flat triples of local XYZ coordinates, with X and Z centered and Y measured from the bottom. Geometry generation applies dimensions, orientation and translation in that order.
+
+Edits create a pre-change JSON snapshot. Commit propagates component changes, checks document invariants, records undo history, attempts local storage and syncs the view. A new branch clears redo. History keeps up to 60 prior snapshots with an approximate 64 MB string budget, retaining at least one entry. Mesh booleans run asynchronously and check for changed documents before replacing inputs. Manifold allocations are released in finally blocks.
+
+## Limits and test coverage
+
+The reader accepts up to 10,000 parts, 500 layers, 100 saved views, 1,000 points per path, 50,000 total profile vertices and 300,000 triangles per mesh. File input is capped at 65 MB. The COLLADA importer limits total triangles to 300,000 and strips external texture references. These are input limits, not performance guarantees. Snapshotting, polygon triangulation and CSG still run on the UI thread. Floating-point precision and tessellation matter for manufacturing.
+
+Unit tests exercise validation, dimensions, transforms, volume, sections and CSV grouping. Playwright tests use the built file in a clean browser profile, a real WebGL renderer, pointer and keyboard input, and actual file downloads. They inspect saved geometry and visible measurements. Verify a new format with known dimensions in both directions before describing it as round-trip capable.

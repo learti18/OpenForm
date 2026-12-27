@@ -1,0 +1,753 @@
+import './style.css'
+import license from '../LICENSE?raw'
+import notices from '../THIRD_PARTY_NOTICES.txt?raw'
+import { sectionLines, sectionSvg, partsList } from './drawings'
+import * as T from 'three'
+import { Editor, $, measure, notice, tools, keys } from './editor'
+import { sweep, type ProfileOp } from './solids'
+import { parseProject, lengthInMeters, addPart } from './model'
+import { gestures } from './gestures'
+import { setup, refresh, icon, esc, folded, expanded, filter, setFilter } from './ui'
+import { views } from './view'
+import { exportModel, importModel, download } from './io'
+if (!document.createElement('canvas').getContext('webgl2')) {
+  document.body.innerHTML =
+    '<main style="padding:3rem;height:100vh;display:block"><h2>OpenForm needs WebGL 2</h2><p>Open this file in a desktop browser with hardware acceleration enabled. Check graphics settings and restart the browser.</p></main>'
+  throw Error('WebGL 2 unavailable')
+}
+const ed = new Editor(),
+  v = ed.view
+const popup = $('popup'),
+  modal = $<HTMLDialogElement>('modal'),
+  file = $<HTMLInputElement>('file')
+const content = document.querySelector('main')!
+if (window.innerWidth <= 920) content.classList.add('closed')
+setup()
+gestures(ed)
+ed.refresh = () => refresh(ed)
+ed.update()
+v.frameView('Home')
+function ask(
+  title: string,
+  html: string,
+  ok: string,
+  callback: (values: string[]) => void,
+  info = false,
+) {
+  modal.innerHTML = `<form><h2>${title}</h2>${html}<div class="dialogActions">${info ? '' : '<button type="button" data-action="cancel">Cancel</button>'}<button class="primary">${ok}</button></div></form>`
+  modal.querySelector('form')!.onsubmit = (e) => {
+    e.preventDefault()
+    const values = Array.from(modal.querySelectorAll('input,select'), (n) =>
+      (n as HTMLInputElement).value.trim(),
+    )
+    try {
+      callback(values)
+      modal.close()
+    } catch (err) {
+      modal.querySelector('h2')!.textContent = String((err as Error).message)
+    }
+  }
+  modal.showModal()
+  modal.querySelector('input')?.select()
+}
+function promptFor(title: string, value: string, callback: (value: string) => void) {
+  ask(
+    title,
+    `<input maxlength="100" aria-label="${title}" value="${esc(value)}" required>`,
+    'Apply',
+    ([s]) => {
+      if (!s) throw Error('Enter a value')
+      callback(s)
+    },
+  )
+}
+type MenuItem = [string, string, string?, string?]
+const menus: Record<string, MenuItem[]> = {
+  File: [
+    ['new', 'New model', 'FilePlus', 'Ctrl N'],
+    ['open', 'Open or import…', 'FolderOpen', 'Ctrl O'],
+    ['save', 'Save project', 'Save', 'Ctrl S'],
+    ['rename', 'Rename…', 'Pencil'],
+    ['Export', 'Export…', 'Download'],
+    ['demo', 'Load Cedar House', 'House'],
+  ],
+  Edit: [
+    ['undo', 'Undo', 'Undo2', 'Ctrl Z'],
+    ['redo', 'Redo', 'Redo2', 'Ctrl Y'],
+    ['all', 'Select all', 'SquareDashed', 'Ctrl A'],
+    ['copy', 'Duplicate', 'Copy', 'Ctrl D'],
+    ['linked', 'Create linked copy', 'Component'],
+    ['unique', 'Make unique', 'Square'],
+    ['array', 'Linear array…', 'Layers'],
+    ['group', 'Group', 'Group', 'Ctrl G'],
+    ['ungroup', 'Ungroup', 'Ungroup', 'Ctrl Shift G'],
+    ['delete', 'Delete', 'Trash2', 'Del'],
+  ],
+  View: [
+    ['fit', 'Zoom extents', 'Maximize', 'F'],
+    ['focus', 'Fit selection', 'Scan'],
+    ['Projection', 'Camera views…', 'Box'],
+    ['Style', 'Display style…', 'Settings2'],
+    ['section', 'Section plane…', 'Layers'],
+    ['Scenes', 'Saved views…', 'Frame'],
+    ['panel', 'Toggle sidebar', 'PanelRight'],
+  ],
+  Help: [
+    ['help', 'Getting started', 'CircleHelp'],
+    ['shortcuts', 'Keyboard shortcuts', 'Keyboard', '?'],
+    ['about', 'About OpenForm', 'Box'],
+  ],
+  Export: [
+    ['glb', 'glTF binary (.glb)', 'Box'],
+    ['obj', 'Wavefront (.obj)', 'Cuboid'],
+    ['stl', 'STL in mm (.stl)', 'Component'],
+    ['png', 'Viewport image (.png)', 'Image'],
+    ['plan', 'Section drawing (.svg)', 'Frame'],
+    ['list', 'Parts list (.csv)', 'Layers'],
+    ['save', 'OpenForm project', 'Save'],
+  ],
+  Tools: [
+    ['box', 'Box by dimensions…', 'Box'],
+    ['cylinder', 'Cylinder by dimensions…', 'Circle'],
+    ['Profiles', 'Profile tools…', 'Layers'],
+    ['Solids', 'Solid tools…', 'Blend'],
+    ['rotate3d', 'Rotate around axis…', 'Move3D'],
+    ['array', 'Linear array…', 'Layers'],
+    ['custom', 'Custom color…', 'Palette'],
+    ['shortcuts', 'All shortcuts', 'Keyboard'],
+  ],
+  Profiles: [
+    ['walls', 'Offset walls…', 'Square'],
+    ['loft', 'Taper and twist…', 'Layers'],
+    ['revolve', 'Revolve…', 'RotateCw'],
+  ],
+  Solids: [
+    ['add', 'Union', 'Group'],
+    ['subtract', 'Subtract from first', 'Blend'],
+    ['intersect', 'Intersection', 'Component'],
+  ],
+  Projection: [
+    ['Parallel', 'Parallel projection', 'Box'],
+    ['Perspective', 'Perspective', 'Cuboid'],
+    ...views.map((s): MenuItem => ['view:' + s, s, 'Frame']),
+  ],
+  Scenes: [],
+  Style: ['Shaded', 'Monochrome', 'X-ray'].map((s) => ['style:' + s, s, 'Box']),
+  Spacing: [0, 0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1].map((n) => [
+    'step:' + n,
+    n ? n + ' m' : 'Off',
+    'Magnet',
+  ]),
+}
+function menu(name: string, origin: DOMRect) {
+  let entries = menus[name]
+  if (name === 'Scenes') {
+    entries = [['saveView', 'Save current view…', 'Plus']]
+    for (const [idx, scene] of (ed.doc.views || []).entries()) {
+      entries.push(['recall:' + idx, esc(scene.name), 'Frame'])
+    }
+    if (entries.length > 1) entries.push(['clearViews', 'Remove saved views…', 'Trash2'])
+  }
+  if (name === 'File' && window.innerWidth <= 720)
+    entries = [
+      ...entries,
+      ...['Edit', 'View', 'Tools', 'Help'].map((key): MenuItem => [key, key, 'ChevronRight']),
+    ]
+  popup.innerHTML = entries
+    .map(
+      ([cmd, label, svg, key]) =>
+        `<button data-action="${cmd}">${icon(svg || '', 16)}${label}<kbd>${key || ''}</kbd></button>`,
+    )
+    .join('')
+  popup.hidden = false
+  popup.style.left =
+    Math.max(6, Math.min(window.innerWidth - popup.offsetWidth - 6, origin.left)) + 'px'
+  popup.style.top =
+    (origin.bottom + popup.offsetHeight + 8 > window.innerHeight
+      ? Math.max(6, origin.top - popup.offsetHeight - 6)
+      : origin.bottom + 5) + 'px'
+}
+let oldSpacing = 0.1
+function paint(color: string) {
+  ed.finish = color
+  if (ed.ids.length) ed.edit(() => ed.selected.forEach((p) => (p.finish = color)))
+  else ed.setTool('Paint')
+}
+function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
+  const [op, arg] = cmd.split(':'),
+    i = +arg,
+    layer = ed.doc.layers[i]
+  const selected = ed.selected
+  if (menus[cmd]) {
+    menu(cmd, origin ?? $('menus').getBoundingClientRect())
+    return
+  }
+  switch (op) {
+    case 'tool':
+      ed.setTool(tools[i])
+      return
+    case 'cancel':
+      modal.close()
+      return
+    case 'new':
+    case 'demo':
+      ask(
+        op === 'new' ? 'New model' : 'Load Cedar House',
+        '<p>This replaces the current workspace. You can undo it during this session. Save a project file first to keep a separate copy.</p>',
+        op === 'new' ? 'New model' : 'Load example',
+        () => {
+          setFilter('')
+          ed.start(op === 'new')
+          ed.setTool('Select')
+        },
+      )
+      return
+    case 'rename':
+      promptFor('Rename model', ed.doc.title, (s) => ed.edit(() => (ed.doc.title = s)))
+      return
+    case 'open':
+      file.click()
+      return
+    case 'save':
+      ed.cancel()
+      download(ed.doc.title + '.openform', ed.snapshot(), 'application/json')
+      notice('Project downloaded')
+      return
+    case 'glb':
+    case 'obj':
+    case 'stl':
+      exportModel(ed.doc.title, ed.visible, op).catch(notice)
+      return
+    case 'plan':
+      ask(
+        'Section drawing',
+        '<label>Cut perpendicular to<select><option>Z</option><option>X</option><option>Y</option></select></label><label>Plane position<input value="1.5 m" required></label><p>Export visible cross sections and overall dimensions as a 1:100 vector drawing. Choose Z for a floor plan.</p>',
+        'Export SVG',
+        ([axis, value]) => {
+          const offset = lengthInMeters(value)
+          const plane = new T.Plane(
+            new T.Vector3(+(axis === 'X'), +(axis === 'Z'), +(axis === 'Y')),
+            -offset,
+          )
+          const lines = sectionLines(ed.visible, plane)
+          download(
+            ed.doc.title + '-section.svg',
+            sectionSvg(lines, ed.doc.title + ' · ' + axis + ' = ' + offset + ' m'),
+            'image/svg+xml',
+          )
+        },
+      )
+      return
+    case 'list':
+      download(ed.doc.title + '-parts.csv', '\ufeff' + partsList(ed.visible), 'text/csv')
+      return
+    case 'png':
+      v.renderer.render(v.scene, v.camera)
+      v.canvas.toBlob((blob) => blob && download(ed.doc.title + '.png', blob, 'image/png'))
+      return
+    case 'undo':
+    case 'redo':
+      ed.undo(op === 'redo')
+      return
+    case 'delete':
+      ed.edit(() => ed.remove())
+      return
+    case 'copy':
+      ed.edit(() => ed.duplicate())
+      return
+    case 'all':
+      ed.cancel()
+      ed.ids = ed.visible.map((p) => p.id)
+      break
+    case 'group':
+    case 'ungroup':
+      ed.edit(() => {
+        if (!selected.length) throw Error('Select objects first')
+        const group =
+          op === 'group' ? Math.max(0, ...ed.doc.parts.map((p) => p.group || 0)) + 1 : undefined
+        selected.forEach((p) => (p.group = group))
+      })
+      return
+    case 'linked':
+      ed.edit(() => ed.linkedCopy())
+      return
+    case 'unique':
+      ed.edit(() => ed.selected.forEach((p) => delete p.component))
+      return
+    case 'rotate3d': {
+      if (!selected.length) {
+        notice('Select objects to rotate')
+        return
+      }
+      ask(
+        'Rotate around axis',
+        '<label>World axis<select><option>X</option><option>Y</option><option>Z</option></select></label><label>Angle in degrees<input type="number" step="any" value="90" required></label>',
+        'Rotate',
+        ([axis, angle]) => {
+          const direction = new T.Vector3(+(axis === 'X'), +(axis === 'Z'), +(axis === 'Y'))
+          const rotation = new T.Quaternion().setFromAxisAngle(
+            direction,
+            (Number(angle) * Math.PI) / 180,
+          )
+          const bounds = new T.Box3()
+          for (const p of selected) bounds.expandByObject(v.objects.get(p.id)!)
+          const center = bounds.getCenter(new T.Vector3())
+          ed.edit(() =>
+            ed.selected.forEach((p) => {
+              const obj = v.objects.get(p.id)!
+              const base = obj.position.clone().sub(center).applyQuaternion(rotation).add(center)
+              p.q = rotation.clone().multiply(obj.quaternion).normalize().toArray()
+              p.angle = 0
+              p.x = base.x
+              p.y = base.y
+              p.z = base.z
+            }),
+          )
+        },
+      )
+      return
+    }
+    case 'array':
+      if (!selected.length) {
+        notice('Select objects first')
+        return
+      }
+      ask(
+        'Linear array',
+        '<label>Additional copies<input type="number" value="4" min="1" max="200" required></label><label>Step along X, Y, Z<input value="1 m, 0, 0" required></label>',
+        'Create copies',
+        ([n, steps]) => {
+          const [x, z, y] = steps.split(',').map(lengthInMeters)
+          if (y === undefined) throw Error('Enter three step values')
+          ed.edit(() => ed.duplicate(+n, new T.Vector3(x, y, z)))
+        },
+      )
+      return
+    case 'box':
+    case 'cylinder': {
+      const cylinder = op === 'cylinder'
+      ask(
+        cylinder ? 'Create cylinder' : 'Create box',
+        `<label>${cylinder ? 'Diameter, height' : 'Width, depth, height'}<input value="${cylinder ? '1, 2' : '3, 2, 2.5'}" required></label><label>Base center X, Y, Z<input value="0, 0, 0" required></label><p>Lengths default to meters. You can also use mm, cm, ft or in.</p>`,
+        'Create',
+        ([size, offset]) => {
+          const [w, d, h] = size.split(',').map(lengthInMeters),
+            [x, z, y] = offset.split(',').map(lengthInMeters)
+          if (!(w > 0 && d > 0 && (cylinder || h > 0)) || y === undefined)
+            throw Error('Check sizes and center coordinates')
+          ed.edit(() => {
+            ed.ids = [
+              ed.add({
+                kind: cylinder ? 'circle' : 'box',
+                name: cylinder ? 'Cylinder' : 'Box',
+                w,
+                d: cylinder ? w : d,
+                h: cylinder ? d : h,
+                x,
+                y,
+                z,
+              }).id,
+            ]
+          })
+          ed.setTool('Select')
+        },
+      )
+      return
+    }
+    case 'walls':
+    case 'loft':
+    case 'revolve': {
+      ed.cancel()
+      const p = ed.selected[0],
+        type = op as ProfileOp
+      if (ed.selected.length !== 1 || !['path', 'circle', 'box'].includes(p.kind)) {
+        notice('Select one rectangle, circle or closed polygon first')
+        return
+      }
+      const [title, labels, defaults, desc] = {
+        walls: [
+          'Offset walls',
+          ['Wall thickness', 'Height'],
+          ['0.15 m', String(p.h || 2.8)],
+          'Creates an open ring inside the selected outline.',
+        ],
+        loft: [
+          'Taper and twist',
+          ['Height', 'Top scale factor', 'Twist in degrees'],
+          [String(p.h || 2), '0.6', '0'],
+          'Extrudes the base with a scaled or rotated top.',
+        ],
+        revolve: [
+          'Revolve',
+          ['Distance to axis', 'Sweep in degrees'],
+          ['0 m', '360'],
+          'The profile width becomes the radius and depth becomes the height. The axis passes through the base center at zero offset from the inner edge.',
+        ],
+      }[type] as [string, string[], string[], string]
+      ask(
+        title,
+        labels
+          .map((l, j) => `<label>${l}<input value="${defaults[j]}" required></label>`)
+          .join('') +
+          '<p>' +
+          desc +
+          '</p>',
+        'Create solid',
+        (values) => {
+          const [a, b, c = 0] = values.map(lengthInMeters)
+          if (
+            (type === 'revolve' ? a < 0 || b > 360 : a <= 0) ||
+            b <= 0 ||
+            Math.abs(c) > 720 ||
+            (type === 'loft' && b > 100)
+          )
+            throw Error('Check the dimensions and angles')
+          const before = ed.snapshot()
+          void sweep(p, type, a, b, c)
+            .then((spec) => {
+              if (before !== ed.snapshot()) throw Error('The model changed. Try again.')
+              ed.edit(() => {
+                ed.doc.parts = ed.doc.parts.filter((part) => part.id !== p.id)
+                const part = addPart(ed.doc, {
+                  ...spec,
+                  name: title,
+                  layer: p.layer,
+                  finish: p.finish,
+                  id: p.id,
+                })
+                ed.ids = [part.id]
+              })
+            })
+            .catch(notice)
+        },
+      )
+      return
+    }
+    case 'add':
+    case 'subtract':
+    case 'intersect':
+      void ed.boolean(op)
+      return
+    case 'fit':
+      v.frameView()
+      return
+    case 'focus':
+      v.frameView(undefined, ed.ids)
+      return
+    case 'view':
+      v.frameView(arg)
+      return
+    case 'Parallel':
+    case 'Perspective':
+      v.perspective(op === 'Perspective')
+      break
+    case 'panel':
+      content.classList.toggle('closed')
+      requestAnimationFrame(() => v.frameView())
+      return
+    case 'saveView':
+      promptFor('Save view', 'View ' + ((ed.doc.views?.length ?? 0) + 1), (name) =>
+        ed.edit(() => {
+          const views = (ed.doc.views ??= [])
+          const scene = {
+            name,
+            eye: v.camera.position.toArray(),
+            target: v.controls.target.toArray(),
+            zoom: v.camera.zoom,
+            perspective: v.camera instanceof T.PerspectiveCamera,
+            hidden: ed.doc.layers.filter((l) => l.hidden).map((l) => l.name),
+          }
+          const old = views.findIndex((s) => s.name === name)
+          if (old < 0) views.push(scene)
+          else views[old] = scene
+        }),
+      )
+      return
+    case 'recall': {
+      const scene = ed.doc.views![i]
+      ed.edit(() => {
+        ed.doc.layers.forEach((l) => (l.hidden = scene.hidden.includes(l.name)))
+        v.perspective(scene.perspective)
+        v.controls.target.fromArray(scene.target)
+        v.camera.position.fromArray(scene.eye)
+        v.camera.zoom = scene.zoom
+        v.camera.updateProjectionMatrix()
+        v.controls.update()
+      })
+      return
+    }
+    case 'clearViews':
+      ask(
+        'Remove saved views',
+        '<p>Remove all camera bookmarks from this document?</p>',
+        'Remove all',
+        () => ed.edit(() => delete ed.doc.views),
+      )
+      return
+    case 'section':
+      ask(
+        'Section plane',
+        '<label>Cut along<select><option>Z</option><option>X</option><option>Y</option><option>Off</option></select></label><label>Keep geometry below<input value="2 m"></label><p>View only. Exports keep the complete solids.</p>',
+        'Apply',
+        ([axis, value]) => {
+          v.section =
+            axis === 'Off'
+              ? undefined
+              : new T.Plane(
+                  new T.Vector3(+(axis === 'X'), +(axis === 'Z'), +(axis === 'Y')).negate(),
+                  lengthInMeters(value),
+                )
+          v.render(true)
+        },
+      )
+      return
+    case 'dims':
+      v.dimensions = !v.dimensions
+      break
+    case 'Grid':
+      v.grid.visible = !v.grid.visible
+      break
+    case 'Axes':
+      v.axes.visible = !v.axes.visible
+      break
+    case 'Edges':
+      v.edges = !v.edges
+      break
+    case 'Shadows':
+      v.sun.castShadow = !v.sun.castShadow
+      break
+    case 'style':
+      v.style = arg
+      break
+    case 'fold':
+      if (folded.has(arg)) folded.delete(arg)
+      else folded.add(arg)
+      break
+    case 'snap':
+      if (ed.spacing) oldSpacing = ed.spacing
+      ed.spacing = ed.spacing ? 0 : oldSpacing
+      break
+    case 'step':
+      ed.spacing = i
+      break
+    case 'paint':
+      paint(arg)
+      return
+    case 'custom':
+      ask('Custom color', `<input type="color" value="${ed.finish}">`, 'Use color', ([color]) =>
+        paint(color),
+      )
+      return
+    case 'search':
+      if (filter) setFilter('')
+      else
+        promptFor('Find object', '', (s) => {
+          setFilter(s)
+          ed.refresh()
+        })
+      break
+    case 'expand':
+      if (expanded.has(layer.name)) expanded.delete(layer.name)
+      else expanded.add(layer.name)
+      break
+    case 'layer':
+      ed.cancel()
+      if (!layer.hidden) {
+        ed.layer = layer.name
+        ed.ids = ed.visible.filter((p) => p.layer === layer.name).map((p) => p.id)
+      }
+      break
+    case 'active':
+      ed.layer = layer.name
+      layer.hidden = false
+      ed.persist()
+      break
+    case 'pick': {
+      const p = ed.doc.parts.find((p) => p.id === i)!
+      if (!ed.visible.includes(p)) {
+        notice('Show the layer first')
+        return
+      }
+      ed.cancel()
+      ed.select(p, e?.shiftKey, true)
+      return
+    }
+    case 'hide':
+      ed.edit(() => (layer.hidden = !layer.hidden))
+      return
+    case 'addLayer':
+    case 'renameLayer':
+      promptFor(op === 'addLayer' ? 'New layer' : 'Rename layer', layer?.name ?? '', (name) => {
+        if (ed.doc.layers.some((l) => l.name === name)) throw Error('Choose a unique name')
+        ed.edit(() => {
+          if (layer) {
+            ed.doc.parts.filter((p) => p.layer === layer.name).forEach((p) => (p.layer = name))
+            layer.name = name
+          } else ed.doc.layers.push({ name, hidden: false })
+          ed.layer = name
+          expanded.add(name)
+        })
+      })
+      return
+    case 'deleteLayer':
+      ed.edit(() => {
+        if (ed.doc.layers.length < 2) throw Error('Keep at least one layer')
+        ed.doc.layers.splice(i, 1)
+        ed.doc.parts
+          .filter((p) => p.layer === layer.name)
+          .forEach((p) => (p.layer = ed.doc.layers[0].name))
+      })
+      return
+    case 'help':
+      ask(
+        'Getting started',
+        '<p>Choose File → New model for a blank workspace. Press R, click a corner, then type 4, 3 and press Enter. Press P, click the face and enter 2.5 to extrude it.</p><p>Middle-drag to orbit, right-drag to pan and scroll to zoom. Press F to fit. Use Shift-click for multiple objects and Alt-click for one group member.</p><p>For openings, select the wall, then Shift-click an overlapping cutter. Choose Tools → Solid tools → Subtract from first.</p><p>Save project downloads an editable file. The browser also keeps the last workspace when storage is available.</p>',
+        'Got it',
+        () => {},
+        true,
+      )
+      return
+    case 'shortcuts':
+      ask(
+        'Keyboard shortcuts',
+        tools.map((t, j) => `<div class="shortcut">${t}<b>${keys[j]}</b></div>`).join('') +
+          '<p>F fits the model. Escape cancels a gesture. Delete removes selection. Ctrl+Z undoes the last edit.</p>',
+        'Close',
+        () => {},
+        true,
+      )
+      return
+    case 'about':
+      ask(
+        'OpenForm 0.1',
+        '<p>An independent open-source 3D modeler. The editor works locally, including file conversions. Project code is available under the MIT license.</p><p>Built with Three.js, Manifold, Inter and Lucide.</p><details><summary>Licenses and credits</summary><pre style="white-space:pre-wrap;user-select:text">' +
+          esc(license + '\n\n' + notices) +
+          '</pre></details>',
+        'Close',
+        () => {},
+        true,
+      )
+      return
+  }
+  ed.update()
+}
+document.addEventListener('pointerdown', (e) => {
+  if (!popup.contains(e.target as Node)) popup.hidden = true
+})
+document.addEventListener('click', (e) => {
+  const element = (e.target as HTMLElement).closest<HTMLElement>('[data-action],[data-view]')
+  const origin = element?.getBoundingClientRect()
+  popup.hidden = true
+  if (element) command(element.dataset.action ?? 'view:' + element.dataset.view, e, origin)
+})
+$('side').addEventListener('change', (e) => {
+  const input = e.target as HTMLInputElement
+  const key = input.dataset.field
+  if (!key) return
+  ed.edit(() => {
+    for (const p of ed.selected) {
+      if (key === 'name' || key === 'layer') p[key] = input.value.trim()
+      else if (key === 'angle') p.angle = Number(input.value)
+      else if (
+        key === 'w' ||
+        key === 'd' ||
+        key === 'h' ||
+        key === 'x' ||
+        key === 'y' ||
+        key === 'z'
+      ) {
+        const value = lengthInMeters(input.value)
+        if (p.kind === 'line' && key === 'h' && value !== 0)
+          throw Error('Close the profile before extruding')
+        p[key] = value
+      }
+    }
+  })
+})
+file.onchange = async () => {
+  const f = file.files?.[0]
+  file.value = ''
+  if (!f) return
+  try {
+    if (f.size > 65_000_000) throw Error('Open a file smaller than 65 MB')
+    if (/\.(obj|stl|dae)$/i.test(f.name)) {
+      const imported = await importModel(f)
+      ed.edit(() => {
+        ed.ids = imported.map((spec) => ed.add(spec).id)
+      })
+      v.frameView(undefined, ed.ids)
+    } else {
+      const doc = parseProject(await f.text())
+      setFilter('')
+      ed.load(doc)
+      ed.setTool('Select')
+    }
+  } catch (error) {
+    notice('Could not open file. ' + (error as Error).message)
+  }
+}
+window.addEventListener('keydown', (e) => {
+  if (modal.open) return
+  const input = e.target as HTMLElement
+  if (input instanceof HTMLInputElement || input instanceof HTMLSelectElement) {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      const value = input.value
+      input.blur()
+      if (input === measure) ed.applyMeasurement(value)
+    }
+    if (e.key === 'Escape') {
+      input.blur()
+      ed.cancel()
+      ed.update()
+    }
+    return
+  }
+  const key = e.key.toUpperCase()
+  if (e.ctrlKey || e.metaKey) {
+    const action: Record<string, string> = {
+      Z: e.shiftKey ? 'redo' : 'undo',
+      Y: 'redo',
+      A: 'all',
+      S: 'save',
+      O: 'open',
+      N: 'new',
+      D: 'copy',
+      G: e.shiftKey ? 'ungroup' : 'group',
+    }
+    if (action[key]) {
+      e.preventDefault()
+      command(action[key])
+    }
+    return
+  }
+  if (e.key === 'Escape') {
+    popup.hidden = true
+    ed.setTool('Select')
+    ed.select()
+    v.render()
+    return
+  }
+  if (key === 'DELETE' || key === 'BACKSPACE') {
+    command('delete')
+    return
+  }
+  if (key === 'F') {
+    command('fit')
+    return
+  }
+  if (key === '?') {
+    command('shortcuts')
+    return
+  }
+  if (/^[.0-9+-]$/.test(key)) {
+    measure.focus()
+    measure.select()
+    return
+  }
+  const i = keys.indexOf(e.code === 'Space' ? 'Space' : key)
+  if (i >= 0) {
+    e.preventDefault()
+    ed.setTool(tools[i])
+  }
+})

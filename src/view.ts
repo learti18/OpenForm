@@ -1,0 +1,407 @@
+import * as T from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { geometry, orient, position, up } from './geometry'
+import { surface } from './finishes'
+import { glass, type Part, type Project } from './model'
+
+const V = T.Vector3
+const directions: Record<string, number[]> = {
+  Home: [0.66, 0.51, 1],
+  Front: [0, 0, 1],
+  Right: [1, 0, 0],
+  Back: [0, 0, -1],
+  Left: [-1, 0, 0],
+  Top: [0, 1, 0.00001],
+  Bottom: [0, -1, 0.00001],
+}
+export const views = Object.keys(directions)
+type Renderable = T.Mesh | T.Line
+export function release(object: T.Object3D) {
+  object.removeFromParent()
+  object.traverse((o) => {
+    if (o instanceof T.Mesh || o instanceof T.Line) {
+      o.geometry.dispose()
+      o.material.dispose()
+    }
+  })
+}
+export function makeObject(p: Part): Renderable {
+  const g = geometry(p)
+  const obj =
+    p.kind === 'line'
+      ? new T.Line(g, new T.LineBasicMaterial({ color: p.finish }))
+      : new T.Mesh(g, surface(p.finish, p.kind === 'bush'))
+  obj.userData.id = p.id
+  obj.userData.flat = !p.h && p.kind !== 'line'
+  obj.name = p.name
+  obj.position.copy(position(p))
+  obj.quaternion.copy(orient(p))
+  obj.castShadow = p.finish !== glass
+  obj.receiveShadow = true
+  return obj
+}
+export class View {
+  scene = new T.Scene()
+  models = new T.Group()
+  guides = new T.Group()
+  axes = new T.Group()
+  grid = new T.Group()
+  sun = new T.DirectionalLight(0xfff6e6, 2.06)
+  renderer = new T.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true })
+  canvas = this.renderer.domElement
+  camera: T.OrthographicCamera | T.PerspectiveCamera = new T.OrthographicCamera(
+    -1,
+    1,
+    1,
+    -1,
+    0.01,
+    20000,
+  )
+  controls: OrbitControls
+  ray = new T.Raycaster()
+  objects = new Map<number, Renderable>()
+  private signatures = new Map<number, string>()
+  private frame = 0
+  private floor = new T.Mesh(
+    new T.PlaneGeometry(500, 500),
+    new T.ShadowMaterial({ color: 0x455062, opacity: 0.21 }),
+  )
+  dimensions = false
+  private selected: Part[] = []
+  private labels = document.createElement('div')
+  edges = true
+  style = 'Shaded'
+  section?: T.Plane
+  constructor(
+    public host: HTMLElement,
+    public cube: HTMLElement,
+  ) {
+    host.append(this.canvas, this.labels)
+    this.labels.id = 'dimensions'
+    this.canvas.setAttribute('aria-label', '3D modeling viewport')
+    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.type = T.PCFShadowMap
+    this.renderer.shadowMap.autoUpdate = false
+    this.sun.position.set(-9, 16, 9)
+    this.sun.castShadow = true
+    this.sun.shadow.mapSize.set(2048, 2048)
+    this.sun.shadow.normalBias = 0.017
+    this.sun.shadow.bias = -0.00015
+    this.sun.shadow.radius = 3
+    this.floor.rotation.x = -Math.PI / 2
+    this.floor.position.y = -0.006
+    this.floor.receiveShadow = true
+    this.scene.add(
+      this.models,
+      this.guides,
+      this.sun,
+      this.sun.target,
+      new T.HemisphereLight(0xf8faff, 0xe2ded6, 1.91),
+      this.axes,
+      this.grid,
+      this.floor,
+    )
+    for (const [size, count, opacity] of [
+      [160, 160, 0.145],
+      [160, 32, 0.12],
+    ]) {
+      const grid = new T.GridHelper(size, count, 0x8999a9, 0x8999a9)
+      grid.material.transparent = true
+      grid.material.opacity = opacity
+      grid.material.depthWrite = false
+      this.grid.add(grid)
+    }
+    for (const [v, color] of [
+      [new V(1, 0, 0), 0xe47068],
+      [new V(0, 0, -1), 0x62ad7c],
+      [up, 0x568ce9],
+    ] as const) {
+      for (const sign of [1, -1]) {
+        const g = new T.BufferGeometry().setFromPoints([
+          new V(),
+          v.clone().multiplyScalar(sign * 500),
+        ])
+        const mat =
+          sign < 0
+            ? new T.LineDashedMaterial({ color, dashSize: 0.25, gapSize: 0.16 })
+            : new T.LineBasicMaterial({ color })
+        mat.transparent = true
+        mat.opacity = 0.82
+        this.axes.add(new T.Line(g, mat).computeLineDistances())
+      }
+    }
+    this.camera.position.fromArray(directions.Home).setLength(40)
+    this.controls = new OrbitControls(this.camera, this.canvas)
+    this.controls.mouseButtons = { LEFT: null, MIDDLE: T.MOUSE.ROTATE, RIGHT: T.MOUSE.PAN }
+    this.controls.zoomToCursor = true
+    this.controls.minZoom = 0.001
+    this.controls.maxZoom = 1000
+    this.controls.addEventListener('change', this.render)
+    this.controls.update()
+    this.resize()
+    new ResizeObserver(() => this.resize()).observe(host)
+  }
+  get width() {
+    return this.host.clientWidth || 1
+  }
+  get height() {
+    return this.host.clientHeight || 1
+  }
+  get scale() {
+    return this.camera instanceof T.OrthographicCamera
+      ? (this.camera.zoom * this.height) / (this.camera.top * 2)
+      : this.height /
+          (2 * Math.tan((this.camera.fov * Math.PI) / 360) * this.controls.getDistance())
+  }
+  resize() {
+    const cam = this.camera
+    if (cam instanceof T.OrthographicCamera) {
+      cam.right = this.width / 100
+      cam.left = -cam.right
+      cam.top = this.height / 100
+      cam.bottom = -cam.top
+    } else cam.aspect = this.width / this.height
+    cam.updateProjectionMatrix()
+    this.renderer.setSize(this.width, this.height)
+    this.render()
+  }
+  perspective(enabled: boolean) {
+    if (enabled === this.camera instanceof T.PerspectiveCamera) return
+    const old = this.camera,
+      scale = this.scale
+    this.camera = enabled
+      ? new T.PerspectiveCamera(36, 1, 0.01, 20000)
+      : new T.OrthographicCamera(-1, 1, 1, -1, 0.01, 20000)
+    this.camera.position
+      .copy(old.position)
+      .sub(this.controls.target)
+      .setLength(
+        enabled
+          ? this.height / (2 * scale * Math.tan(Math.PI / 10))
+          : Math.max(40, (2 * this.width) / scale),
+      )
+      .add(this.controls.target)
+    if (!enabled) this.camera.zoom = scale / 50
+    this.controls.object = this.camera
+    this.resize()
+    this.controls.update()
+    this.render()
+  }
+  frameView(view?: string, ids?: number[]) {
+    const target = this.controls.target
+    const dir = view
+      ? new V().fromArray(directions[view])
+      : this.camera.position.clone().sub(target)
+    const objects = ids?.length ? ids.map((id) => this.objects.get(id)!) : [this.models]
+    const b = new T.Box3()
+    objects.forEach((o) => b.expandByObject(o, true))
+    if (b.isEmpty()) b.set(new V(-5, 0, -5), new V(5, 3, 5))
+    b.getCenter(target)
+    const size = b.getSize(new V()).length() || 1
+    this.camera.position.copy(dir.setLength(size * 2)).add(target)
+    this.controls.update()
+    const projected = new T.Box3()
+    this.camera.updateMatrixWorld()
+    const inv = this.camera.matrixWorldInverse
+    for (const o of objects)
+      o.traverse((mesh) => {
+        if (!(mesh instanceof T.Mesh || mesh instanceof T.Line) || !mesh.userData.id) return
+        const matrix = new T.Matrix4().multiplyMatrices(inv, mesh.matrixWorld)
+        const attr = mesh.geometry.getAttribute('position')
+        const v = new V()
+        for (let i = 0; i < attr.count; i++)
+          projected.expandByPoint(v.fromBufferAttribute(attr, i).applyMatrix4(matrix))
+      })
+    if (projected.isEmpty()) projected.copy(b).applyMatrix4(inv)
+    const center = projected.getCenter(new V())
+    const ext = projected.getSize(new V())
+    const k = Math.min(
+      ((this.width - 65) * 0.79) / Math.max(0.01, ext.x),
+      ((this.height - 65) * 0.8) / Math.max(0.01, ext.y),
+    )
+    const offset = new V(center.x - 22 / k, center.y - 6 / k, 0).applyQuaternion(
+      this.camera.quaternion,
+    )
+    target.add(offset)
+    if (this.camera instanceof T.OrthographicCamera) this.camera.zoom = k / 50
+    this.camera.position
+      .copy(
+        dir.setLength(
+          this.camera instanceof T.OrthographicCamera
+            ? Math.max(40, size * 2)
+            : this.height / (2 * k * Math.tan(Math.PI / 10)) + size * 0.24,
+        ),
+      )
+      .add(target)
+    this.camera.updateProjectionMatrix()
+    this.controls.update()
+    this.render()
+  }
+  sync(doc: Project, selected: number[]) {
+    this.selected = doc.parts.filter((p) => selected.includes(p.id))
+    const visible = new Set(doc.layers.filter((l) => !l.hidden).map((l) => l.name))
+    const seen = new Set<number>()
+    for (const p of doc.parts) {
+      if (!visible.has(p.layer)) continue
+      seen.add(p.id)
+      const active = selected.includes(p.id)
+      const sig = JSON.stringify([p, active, this.edges, this.style])
+      if (this.signatures.get(p.id) === sig) continue
+      const prev = this.objects.get(p.id)
+      if (prev) release(prev)
+      const obj = makeObject(p)
+      if (obj instanceof T.Mesh) {
+        const mat = obj.material as T.MeshStandardMaterial
+        if (this.style === 'Monochrome') {
+          mat.map = null
+          mat.color.set(0xfafafa)
+        }
+        if (this.style === 'X-ray') {
+          mat.transparent = true
+          mat.opacity = 0.17
+          mat.depthWrite = false
+        }
+        if (active) mat.emissive.setHex(0x124487)
+        if (obj.userData.flat) {
+          mat.polygonOffsetFactor = -1
+          mat.polygonOffsetUnits = -1
+        }
+        if (active || (p.kind !== 'bush' && this.edges)) {
+          const line = new T.LineSegments(
+            new T.EdgesGeometry(obj.geometry, 20),
+            new T.LineBasicMaterial({
+              color: active ? 0x0062ff : 0x28323b,
+              transparent: true,
+              opacity: active ? 1 : 0.74,
+              depthTest: !active,
+            }),
+          )
+          line.renderOrder = active ? 5 : 1
+          obj.add(line)
+        }
+      } else if (active) (obj.material as T.LineBasicMaterial).color.set(0x0062ff)
+      this.signatures.set(p.id, sig)
+      this.objects.set(p.id, obj)
+      this.models.add(obj)
+    }
+    for (const [id, obj] of this.objects)
+      if (!seen.has(id)) {
+        release(obj)
+        this.objects.delete(id)
+        this.signatures.delete(id)
+      }
+    const bounds = new T.Box3().setFromObject(this.models)
+    const extent = Math.max(8, bounds.getSize(new V()).length() * 0.61)
+    bounds.getCenter(this.sun.target.position)
+    this.sun.position.set(-0.9, 1.6, 0.9).multiplyScalar(extent).add(this.sun.target.position)
+    const cam = this.sun.shadow.camera
+    Object.assign(cam, {
+      left: -extent,
+      right: extent,
+      top: extent,
+      bottom: -extent,
+      far: extent * 5,
+    })
+    cam.updateProjectionMatrix()
+    this.render(true)
+  }
+  render = (shadow: unknown = false) => {
+    if (shadow === true) this.renderer.shadowMap.needsUpdate = true
+    if (this.frame) return
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0
+      this.renderer.clippingPlanes = this.section ? [this.section] : []
+      this.renderer.render(this.scene, this.camera)
+      this.drawCube()
+      this.drawDimensions()
+    })
+  }
+  screen(v: T.Vector3) {
+    const p = v.clone().project(this.camera)
+    return new T.Vector2(((p.x + 1) * this.width) / 2, ((1 - p.y) * this.height) / 2)
+  }
+  pointer(e: PointerEvent) {
+    const r = this.canvas.getBoundingClientRect()
+    this.ray.params.Line.threshold = 5 / this.scale
+    this.ray.setFromCamera(
+      new T.Vector2(
+        ((e.clientX - r.left) * 2) / r.width - 1,
+        1 - ((e.clientY - r.top) * 2) / r.height,
+      ),
+      this.camera,
+    )
+    const hits = this.ray
+      .intersectObjects(this.models.children, false)
+      .filter((h) => !this.section || this.section.distanceToPoint(h.point) >= 0)
+    // A new profile sits exactly on its supporting plane. Prefer it at equal depth.
+    return (
+      hits.find((h) => h.object.userData.flat && h.distance <= hits[0].distance + 0.00001) ??
+      hits[0]
+    )
+  }
+  drawDimensions() {
+    if (!this.dimensions || !this.selected.length) {
+      this.labels.innerHTML = ''
+      return
+    }
+    const bounds = new T.Box3()
+    for (const p of this.selected) {
+      const obj = this.objects.get(p.id)
+      if (obj) bounds.expandByObject(obj, true)
+    }
+    if (bounds.isEmpty()) return
+    const size = bounds.getSize(new V())
+    const corners = Array.from({ length: 8 }, (_, i) =>
+      this.screen(
+        new V(
+          i & 1 ? bounds.max.x : bounds.min.x,
+          i & 2 ? bounds.max.y : bounds.min.y,
+          i & 4 ? bounds.max.z : bounds.min.z,
+        ),
+      ),
+    )
+    const center = this.screen(bounds.getCenter(new V()))
+    let svg = ''
+    for (let axis = 0; axis < 3; axis++) {
+      const bit = 1 << axis
+      const length = size.getComponent(axis)
+      const dir = corners[bit].clone().sub(corners[0])
+      if (dir.length() < 32) continue
+      const out = new T.Vector2(-dir.y, dir.x).normalize()
+      const start = corners.reduce((a, b) =>
+        b.clone().sub(center).dot(out) > a.clone().sub(center).dot(out) ? b : a,
+      )
+      const i = corners.indexOf(start) & ~bit
+      const a = corners[i],
+        b = corners[i + bit]
+      const x = a.clone().addScaledVector(out, 25),
+        y = b.clone().addScaledVector(out, 25)
+      const mid = x.clone().lerp(y, 0.5)
+      const text = Math.round(length * 10000) / 10000 + ' m'
+      const w = text.length * 7.8 + 12
+      svg += `<path stroke="#2462cd" fill="none" d="M${a.x} ${a.y}L${x.x} ${x.y}L${y.x} ${y.y}L${b.x} ${b.y}"/><rect x="${mid.x - w / 2}" y="${mid.y - 11}" width="${w}" height="22" fill="#235ed6" rx="4"/><text fill="white" font-size="12" font-weight="550" text-anchor="middle" x="${mid.x}" y="${mid.y + 4}">${text}</text>`
+    }
+    this.labels.innerHTML = '<svg width="100%" height="100%">' + svg + '</svg>'
+  }
+  drawCube() {
+    const q = this.camera.quaternion.clone().invert()
+    const project = (v: T.Vector3) => {
+      const p = v.clone().applyQuaternion(q)
+      return [56 + p.x * 27, 55 - p.y * 27]
+    }
+    const dir = new V(0, 0, 1).applyQuaternion(this.camera.quaternion)
+    let svg = ''
+    for (const name of views.slice(1)) {
+      const n = new V().fromArray(directions[name])
+      if (n.dot(dir) < 0.005) continue
+      const a = Math.abs(n.y) > 0.9 ? new V(1, 0, 0) : up.clone().cross(n)
+      const b = n.clone().cross(a)
+      const [x, y] = project(n),
+        [xx, xy] = project(n.clone().add(a)),
+        [yx, yy] = project(n.clone().add(b))
+      svg += `<g data-view="${name}" transform="matrix(${(xx - x) / 27} ${(xy - y) / 27} ${(x - yx) / 27} ${(y - yy) / 27} ${x} ${y})"><rect x="-27" y="-27" width="54" height="54" fill="${n.y > 0.9 ? '#fff' : n.z > 0.5 ? '#eef2f7' : '#dce3ed'}" stroke="#8c9bab" stroke-width="1.1"/><text text-anchor="middle" y="4" fill="#455368" font-size="11" font-weight="650">${name.toUpperCase()}</text></g>`
+    }
+    this.cube.innerHTML = `<svg viewBox="0 0 112 110">${svg}</svg>`
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "name": "openform-modeler",
+  "version": "0.1.0",
+  "description": "Local-first 3D modeling in the browser",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "node scripts/notices.mjs && tsc --noEmit && vite build",
+    "check": "prettier --check src tests index.html && npm test && npm run build",
+    "preview": "vite preview",
+    "test": "vitest run tests/unit",
+    "test:e2e": "playwright test",
+    "format": "prettier --write src tests index.html"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^6.0.1",
+    "lucide": "^1.96.0",
+    "manifold-3d": "^4.0.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^22.20.8",
+    "@types/three": "^0.188.0",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.2"
+  }
+}
