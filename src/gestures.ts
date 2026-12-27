@@ -144,12 +144,12 @@ export function gestures(ed: Editor) {
     mat.transparent = true
     mat.opacity = 0.55
     mat.depthTest = false
-    mat.color.set(0x1962ef)
+    mat.color.set(0xde720b)
     if (obj instanceof T.Mesh)
       obj.add(
         new T.LineSegments(
           new T.EdgesGeometry(obj.geometry),
-          new T.LineBasicMaterial({ color: 0x125fe4, depthTest: false }),
+          new T.LineBasicMaterial({ color: 0xde720b, depthTest: false }),
         ),
       )
     obj.renderOrder = 10
@@ -203,7 +203,7 @@ export function gestures(ed: Editor) {
       if (preview) release(preview)
       preview = new T.Line(
         new T.BufferGeometry().setFromPoints([d.base, end]),
-        new T.LineBasicMaterial({ color: 0x1d60ec, depthTest: false }),
+        new T.LineBasicMaterial({ color: 0xde720b, depthTest: false }),
       )
       v.guides.add(preview)
       v.render()

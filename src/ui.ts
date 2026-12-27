@@ -194,7 +194,7 @@ export function setup() {
     .map((m) => `<button data-action="${m}">${m}</button>`)
     .join('')
   $('actions').innerHTML =
-    `<button id="undo" data-action="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${icon('Undo2')}</button><button id="redo" data-action="redo" title="Redo (Ctrl+Y)" aria-label="Redo">${icon('Redo2')}</button><i></i><button id="save" data-action="save" title="Save project (Ctrl+S)" aria-label="Save project">${icon('Save')}</button><button data-action="Export" class="primary">${icon('Download', 16)}Export${icon('ChevronDown', 14)}</button>${btn('panel', 'Toggle sidebar', 'PanelRight', 19)}`
+    `<button class="find" data-action="commands" title="Find a command (Ctrl+K)" aria-label="Find a command">${icon('Search', 16)} <kbd>Ctrl K</kbd></button><i></i><button id="undo" data-action="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${icon('Undo2')}</button><button id="redo" data-action="redo" title="Redo (Ctrl+Y)" aria-label="Redo">${icon('Redo2')}</button><i></i><button id="save" data-action="save" title="Save project (Ctrl+S)" aria-label="Save project">${icon('Save')}</button><button data-action="Export" class="primary">${icon('Download', 16)}Export${icon('ChevronDown', 14)}</button>${btn('panel', 'Toggle sidebar', 'PanelRight', 19)}`
   $('rename').dataset.action = 'rename'
 }
 function section(name: string, actions: string, html: string) {
@@ -250,11 +250,11 @@ function scene(ed: Editor) {
         (p) => p.layer === l.name && p.name.toLowerCase().includes(filter.toLowerCase()),
       )
       if (filter && !parts.length) return ''
-      return `<div class="row ${l.hidden ? 'dim' : ''}">${btn('expand:' + i, 'Expand ' + l.name, show ? 'ChevronDown' : 'ChevronRight', 14)}<button class="rowname" data-action="layer:${i}" title="Select layer contents">${icon(show ? 'FolderOpen' : 'Folder', 17)}<span>${esc(l.name)}</span></button>${btn('hide:' + i, (l.hidden ? 'Show ' : 'Hide ') + l.name, l.hidden ? 'EyeOff' : 'Eye', 16)}</div>${show ? `<div class="children"><div class="row"><button data-action="active:${i}">${l.name === ed.layer ? 'Drawing here' : 'Draw here'}</button>${btn('renameLayer:' + i, 'Rename layer', 'Pencil', 14)}${btn('deleteLayer:' + i, 'Remove layer', 'Trash2', 14)}</div>${parts.map((p) => `<div class="row ${ed.ids.includes(p.id) ? 'selected' : ''}"><button class="rowname" data-action="pick:${p.id}">${icon(p.component ? 'Component' : 'Box', 15)}<span>${esc(p.name)}</span></button></div>`).join('')}</div>` : ''}`
+      return `<div class="row ${l.hidden ? 'dim' : ''}">${btn('expand:' + i, 'Expand ' + l.name, show ? 'ChevronDown' : 'ChevronRight', 14)}<button class="rowname" data-action="layer:${i}" title="Select layer contents">${icon(show ? 'FolderOpen' : 'Folder', 17)}<span>${esc(l.name)}</span><small class="count">${parts.length}</small></button>${btn('hide:' + i, (l.hidden ? 'Show ' : 'Hide ') + l.name, l.hidden ? 'EyeOff' : 'Eye', 16)}</div>${show ? `<div class="children"><div class="row"><button data-action="active:${i}">${l.name === ed.layer ? 'Drawing here' : 'Draw here'}</button>${btn('renameLayer:' + i, 'Rename layer', 'Pencil', 14)}${btn('deleteLayer:' + i, 'Remove layer', 'Trash2', 14)}</div>${parts.map((p) => `<div class="row ${ed.ids.includes(p.id) ? 'selected' : ''}"><button class="rowname" data-action="pick:${p.id}">${icon(p.component ? 'Component' : 'Box', 15)}<span>${esc(p.name)}</span></button></div>`).join('')}</div>` : ''}`
     })
     .join('')
   return section(
-    'Outliner',
+    'Layers',
     btn('search', filter ? 'Clear search' : 'Find object', filter ? 'X' : 'Search', 16) +
       btn('addLayer', 'Add layer', 'Plus', 18),
     rows || 'No matching objects',
@@ -265,7 +265,8 @@ function materials(ed: Editor) {
   const chosen = palette.find(([n, c]) => c === ed.finish)
   return section(
     'Materials',
-    btn('custom', 'Custom color', 'Plus', 18),
+    btn('tool:8', 'Paint (B), Alt-click to sample', 'PaintBucket', 16) +
+      btn('custom', 'Custom color', 'Plus', 18),
     `<div class="swatches">${palette
       .map(([name, color]) => {
         const map = tile(color)
@@ -279,7 +280,7 @@ function materials(ed: Editor) {
           : color === glass
             ? 'linear-gradient(125deg,#89a9bc,#d8e8ed 44%,#aac7d6 48%,#8aaabf)'
             : color
-        return `<button aria-label="${name}" data-action="paint:${color}" title="${name}" class="swatch ${ed.finish === color ? 'chosen' : ''}" style="background:${background}"></button>`
+        return `<button aria-label="${name}" data-action="paint:${color}" title="${name}" class="swatch ${ed.finish === color ? 'chosen' : ''}" style="background:${background}">${ed.finish === color ? icon('Check', 16) : ''}</button>`
       })
       .join(
         '',
@@ -295,7 +296,7 @@ export function refresh(ed: Editor) {
       toolIcons[i],
       i > 10 ? 19 : 20,
       ed.tool === tools[i] ? 'active' : '',
-    )
+    ).replace('</button>', i < 11 ? `<span>${tools[i]}</span></button>` : '</button>')
   $('tools').innerHTML = tools
     .slice(0, 11)
     .map((t, i) => ([1, 4, 8, 10].includes(i) ? '<i></i>' : '') + tool(i))
@@ -305,10 +306,13 @@ export function refresh(ed: Editor) {
     tool(12) +
     tool(13) +
     btn('fit', 'Zoom extents (F)', 'Maximize', 18) +
-    `<i></i><button id="projection" data-action="Projection">${icon('Box', 17)}${'isPerspectiveCamera' in v.camera ? 'Perspective' : 'Parallel'}${icon('ChevronDown', 13)}</button>`
+    '<i></i>' +
+    btn('view:Home', 'Home view', 'House', 18)
+  $('viewMode').innerHTML =
+    `<button id="projection" data-action="Projection">${icon('Box', 16)}${'isPerspectiveCamera' in v.camera ? 'Perspective' : 'Parallel'}${icon('ChevronDown', 13)}</button><button data-action="Style">${icon('Cuboid', 16)}${v.style}${icon('ChevronDown', 13)}</button>`
   $('rename').innerHTML = `<span>${esc(ed.doc.title)}</span>${icon('ChevronDown', 14)}`
   document.title = ed.doc.title + ' — OpenForm'
-  $('saved').innerHTML = icon(ed.saved ? 'HardDrive' : 'CircleHelp', 16)
+  $('saved').innerHTML = icon(ed.saved ? 'Check' : 'CircleHelp', 16)
   $('saved').title = ed.saved
     ? 'Saved locally on this device'
     : 'Save to a file to keep this project'

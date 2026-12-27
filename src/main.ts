@@ -1,3 +1,5 @@
+import { desktop, native, openNativeFile, type Inspection } from './native'
+import { geometry } from './geometry'
 import './style.css'
 import license from '../LICENSE?raw'
 import notices from '../THIRD_PARTY_NOTICES.txt?raw'
@@ -27,6 +29,77 @@ gestures(ed)
 ed.refresh = () => refresh(ed)
 ed.update()
 v.frameView('Home')
+if (desktop) {
+  native<string | null>('boot')
+    .then((raw) => {
+      if (raw) {
+        const doc = parseProject(raw)
+        ed.history.doc = doc
+        ed.layer = doc.layers[0].name
+        ed.update()
+        v.frameView('Home')
+      }
+      if (window.openFormDesktop?.smoke) {
+        const report = meshInspection(ed.doc.parts[0])
+        report.then((r) => {
+          if (
+            r.triangles === 12 &&
+            r.boundaries === 0 &&
+            v.canvas.width > 0 &&
+            ed.doc.parts.length > 10
+          ) {
+            v.renderer.render(v.scene, v.camera)
+            void native('ready')
+          }
+        })
+      }
+    })
+    .catch(notice)
+}
+function meshInspection(p: import('./model').Part) {
+  const g = geometry(p)
+  const t = g.index ? g.toNonIndexed() : g
+  const vertices = Array.from(t.getAttribute('position').array)
+  if (t !== g) t.dispose()
+  g.dispose()
+  return native<Inspection>('inspect', { vertices })
+}
+function inspectSelection() {
+  const p = ed.selected[0]
+  if (ed.selected.length !== 1 || p.kind === 'line') {
+    notice('Select one mesh or solid first')
+    return
+  }
+  meshInspection(p)
+    .then((r) => {
+      const ok = !r.boundaries && !r.nonManifold && !r.inconsistent && !r.degenerate
+      const details = [
+        ['Triangles', r.triangles],
+        ['Welded vertices', r.vertices],
+        ['Boundary edges', r.boundaries],
+        ['Non-manifold edges', r.nonManifold],
+        ['Orientation conflicts', r.inconsistent],
+        ['Degenerate faces', r.degenerate],
+        ['Area (m²)', r.area.toFixed(6)],
+        ['Signed volume (m³)', ok ? r.signedVolume.toFixed(6) : '—'],
+      ]
+      ask(
+        'Solid inspection',
+        `<p>${esc(p.name)} · ${ok ? 'Edge checks passed' : 'Check the highlighted counts'}</p>` +
+          details
+            .map(
+              ([label, n], i) =>
+                `<div class="shortcut">${label}<b style="color:${i > 1 && i < 6 && n ? 'var(--accent)' : 'inherit'}">${n}</b></div>`,
+            )
+            .join('') +
+          '<p>Checks edge incidence at 1 µm. Self-intersections and clearances are not tested.</p>',
+        'Close',
+        () => {},
+        true,
+      )
+    })
+    .catch(notice)
+}
 function ask(
   title: string,
   html: string,
@@ -107,6 +180,7 @@ const menus: Record<string, MenuItem[]> = {
     ['save', 'OpenForm project', 'Save'],
   ],
   Tools: [
+    ...(desktop ? ([['inspect', 'Inspect solid…', 'Scan']] as MenuItem[]) : []),
     ['box', 'Box by dimensions…', 'Box'],
     ['cylinder', 'Cylinder by dimensions…', 'Circle'],
     ['Profiles', 'Profile tools…', 'Layers'],
@@ -183,6 +257,9 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
     return
   }
   switch (op) {
+    case 'commands':
+      showCommands()
+      return
     case 'tool':
       ed.setTool(tools[i])
       return
@@ -205,11 +282,33 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
     case 'rename':
       promptFor('Rename model', ed.doc.title, (s) => ed.edit(() => (ed.doc.title = s)))
       return
+    case 'inspect':
+      inspectSelection()
+      return
     case 'open':
+      if (desktop) {
+        void openNativeFile()
+          .then((f) => {
+            if (f) return readFile(f)
+          })
+          .catch(notice)
+        return
+      }
       file.click()
       return
     case 'save':
       ed.cancel()
+      if (desktop) {
+        void native<string | null>('save', {
+          name: ed.doc.title + '.openform',
+          data: ed.snapshot(),
+        })
+          .then((name) => {
+            if (name) notice('Saved ' + name)
+          })
+          .catch(notice)
+        return
+      }
       download(ed.doc.title + '.openform', ed.snapshot(), 'application/json')
       notice('Project downloaded')
       return
@@ -619,7 +718,7 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
       return
     case 'about':
       ask(
-        'OpenForm 0.1',
+        'OpenForm 0.2',
         '<p>An independent open-source 3D modeler. The editor works locally, including file conversions. Project code is available under the MIT license.</p><p>Built with Three.js, Manifold, Inter and Lucide.</p><details><summary>Licenses and credits</summary><pre style="white-space:pre-wrap;user-select:text">' +
           esc(license + '\n\n' + notices) +
           '</pre></details>',
@@ -667,7 +766,9 @@ $('side').addEventListener('change', (e) => {
 file.onchange = async () => {
   const f = file.files?.[0]
   file.value = ''
-  if (!f) return
+  if (f) await readFile(f)
+}
+async function readFile(f: File) {
   try {
     if (f.size > 65_000_000) throw Error('Open a file smaller than 65 MB')
     if (/\.(obj|stl|dae)$/i.test(f.name)) {
@@ -706,6 +807,7 @@ window.addEventListener('keydown', (e) => {
   const key = e.key.toUpperCase()
   if (e.ctrlKey || e.metaKey) {
     const action: Record<string, string> = {
+      K: 'commands',
       Z: e.shiftKey ? 'redo' : 'undo',
       Y: 'redo',
       A: 'all',
@@ -751,3 +853,59 @@ window.addEventListener('keydown', (e) => {
     ed.setTool(tools[i])
   }
 })
+function showCommands() {
+  const all = Object.entries(menus).flatMap(([group, options]) =>
+    options
+      .filter(([cmd]) => !menus[cmd])
+      .map(([cmd, name, svg, key]) => ({ cmd, name, svg, key, group })),
+  )
+  tools.forEach((name, i) =>
+    all.push({ name, cmd: 'tool:' + i, svg: 'MousePointerClick', key: keys[i], group: 'Tools' }),
+  )
+  modal.innerHTML =
+    '<h2>Find a command</h2><input id="query" placeholder="Search tools and commands" aria-label="Search tools and commands"><div id="command-list"></div>'
+  const list = $('command-list'),
+    input = $<HTMLInputElement>('query')
+  let index = 0
+  function results() {
+    const query = input.value.toLowerCase().trim()
+    const matches = all.filter(({ name, group }) =>
+      (name + ' ' + group).toLowerCase().includes(query),
+    )
+    index = (index + matches.length) % (matches.length || 1)
+    list.innerHTML =
+      matches
+        .map(
+          ({ name, cmd, key, svg, group }, i) =>
+            `<button data-run="${cmd}" class="${index === i ? 'selected' : ''}">${icon(svg || 'Box', 16)}${esc(name)}<small>${key || group}</small></button>`,
+        )
+        .join('') || '<p>No matching commands</p>'
+    list.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
+  }
+  input.oninput = () => {
+    index = 0
+    results()
+  }
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      list.querySelector<HTMLButtonElement>('.selected')?.click()
+    }
+    if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
+      e.preventDefault()
+      index += e.key === 'ArrowDown' ? 1 : -1
+      results()
+    }
+  }
+  list.onclick = (e) => {
+    const cmd = (e.target as HTMLElement).closest('button')?.dataset.run
+    if (cmd) {
+      e.stopPropagation()
+      modal.close()
+      command(cmd)
+    }
+  }
+  modal.showModal()
+  results()
+  input.focus()
+}

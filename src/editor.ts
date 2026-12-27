@@ -1,3 +1,4 @@
+import { desktop, native } from './native'
 import {
   History,
   parseProject,
@@ -42,6 +43,7 @@ export function notice(message: unknown) {
 }
 export const measure = $<HTMLInputElement>('measure')
 function initial() {
+  if (desktop) return villa()
   try {
     const raw = localStorage.getItem(storageKey)
     if (raw) return parseProject(raw)
@@ -88,6 +90,19 @@ export class Editor {
     this.refresh()
   }
   persist() {
+    if (desktop) {
+      this.saved = false
+      const snapshot = this.snapshot()
+      native('recover', { data: snapshot })
+        .then(() => {
+          if (snapshot === this.snapshot()) {
+            this.saved = true
+            this.refresh()
+          }
+        })
+        .catch(notice)
+      return
+    }
     try {
       localStorage.setItem(storageKey, this.snapshot())
       this.saved = true

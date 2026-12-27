@@ -106,7 +106,7 @@ export class View {
       [160, 160, 0.145],
       [160, 32, 0.12],
     ]) {
-      const grid = new T.GridHelper(size, count, 0x8999a9, 0x8999a9)
+      const grid = new T.GridHelper(size, count, 0x8d8b7c, 0x8d8b7c)
       grid.material.transparent = true
       grid.material.opacity = opacity
       grid.material.depthWrite = false
@@ -115,7 +115,7 @@ export class View {
     for (const [v, color] of [
       [new V(1, 0, 0), 0xe47068],
       [new V(0, 0, -1), 0x62ad7c],
-      [up, 0x568ce9],
+      [up, 0xab7b39],
     ] as const) {
       for (const sign of [1, -1]) {
         const g = new T.BufferGeometry().setFromPoints([
@@ -217,12 +217,10 @@ export class View {
     const center = projected.getCenter(new V())
     const ext = projected.getSize(new V())
     const k = Math.min(
-      ((this.width - 65) * 0.79) / Math.max(0.01, ext.x),
+      (this.width * 0.83) / Math.max(0.01, ext.x),
       ((this.height - 65) * 0.8) / Math.max(0.01, ext.y),
     )
-    const offset = new V(center.x - 22 / k, center.y - 6 / k, 0).applyQuaternion(
-      this.camera.quaternion,
-    )
+    const offset = new V(center.x, center.y, 0).applyQuaternion(this.camera.quaternion)
     target.add(offset)
     if (this.camera instanceof T.OrthographicCamera) this.camera.zoom = k / 50
     this.camera.position
@@ -262,7 +260,7 @@ export class View {
           mat.opacity = 0.17
           mat.depthWrite = false
         }
-        if (active) mat.emissive.setHex(0x124487)
+        if (active) mat.emissive.setHex(0x693609)
         if (obj.userData.flat) {
           mat.polygonOffsetFactor = -1
           mat.polygonOffsetUnits = -1
@@ -271,7 +269,7 @@ export class View {
           const line = new T.LineSegments(
             new T.EdgesGeometry(obj.geometry, 20),
             new T.LineBasicMaterial({
-              color: active ? 0x0062ff : 0x28323b,
+              color: active ? 0xe37c09 : 0x28323b,
               transparent: true,
               opacity: active ? 1 : 0.74,
               depthTest: !active,
@@ -280,7 +278,7 @@ export class View {
           line.renderOrder = active ? 5 : 1
           obj.add(line)
         }
-      } else if (active) (obj.material as T.LineBasicMaterial).color.set(0x0062ff)
+      } else if (active) (obj.material as T.LineBasicMaterial).color.set(0xe37c09)
       this.signatures.set(p.id, sig)
       this.objects.set(p.id, obj)
       this.models.add(obj)
@@ -380,7 +378,7 @@ export class View {
       const mid = x.clone().lerp(y, 0.5)
       const text = Math.round(length * 10000) / 10000 + ' m'
       const w = text.length * 7.8 + 12
-      svg += `<path stroke="#2462cd" fill="none" d="M${a.x} ${a.y}L${x.x} ${x.y}L${y.x} ${y.y}L${b.x} ${b.y}"/><rect x="${mid.x - w / 2}" y="${mid.y - 11}" width="${w}" height="22" fill="#235ed6" rx="4"/><text fill="white" font-size="12" font-weight="550" text-anchor="middle" x="${mid.x}" y="${mid.y + 4}">${text}</text>`
+      svg += `<path stroke="#b65a08" fill="none" d="M${a.x} ${a.y}L${x.x} ${x.y}L${y.x} ${y.y}L${b.x} ${b.y}"/><rect x="${mid.x - w / 2}" y="${mid.y - 11}" width="${w}" height="22" fill="#753b0c" rx="4"/><text fill="white" font-size="12" font-weight="550" text-anchor="middle" x="${mid.x}" y="${mid.y + 4}">${text}</text>`
     }
     this.labels.innerHTML = '<svg width="100%" height="100%">' + svg + '</svg>'
   }
@@ -400,8 +398,20 @@ export class View {
       const [x, y] = project(n),
         [xx, xy] = project(n.clone().add(a)),
         [yx, yy] = project(n.clone().add(b))
-      svg += `<g data-view="${name}" transform="matrix(${(xx - x) / 27} ${(xy - y) / 27} ${(x - yx) / 27} ${(y - yy) / 27} ${x} ${y})"><rect x="-27" y="-27" width="54" height="54" fill="${n.y > 0.9 ? '#fff' : n.z > 0.5 ? '#eef2f7' : '#dce3ed'}" stroke="#8c9bab" stroke-width="1.1"/><text text-anchor="middle" y="4" fill="#455368" font-size="11" font-weight="650">${name.toUpperCase()}</text></g>`
+      svg += `<g data-view="${name}" transform="matrix(${(xx - x) / 27} ${(xy - y) / 27} ${(x - yx) / 27} ${(y - yy) / 27} ${x} ${y})"><rect x="-27" y="-27" width="54" height="54" fill="${n.y > 0.9 ? '#fff' : n.z > 0.5 ? '#f4f3ee' : '#d5d4cd'}" stroke="#86867e" stroke-width="1.1"/><text text-anchor="middle" y="4" fill="#49493f" font-size="11" font-weight="650">${name.toUpperCase()}</text></g>`
     }
+    const axes = [
+      ['X', new V(1, 0, 0), '#b55036'],
+      ['Y', new V(0, 0, 1), '#397755'],
+      ['Z', new V(0, 1, 0), '#8b6227'],
+    ] as const
+    const triad = document.getElementById('triad')!
+    triad.innerHTML = `<svg width="92" height="92">${axes
+      .map(([label, axis, color]) => {
+        const p = axis.applyQuaternion(q)
+        return `<path d="M46 46 l${p.x * 34} ${-p.y * 34}" stroke="${color}" stroke-width="2"/><text fill="${color}" x="${46 + p.x * 46}" y="${50 - p.y * 46}" text-anchor="middle" font-size="11" font-weight="650">${label}</text>`
+      })
+      .join('')}<circle cx="46" cy="46" r="3" fill="#46443b"/></svg>`
     this.cube.innerHTML = `<svg viewBox="0 0 112 110">${svg}</svg>`
   }
 }

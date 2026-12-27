@@ -1,0 +1,33 @@
+name: Windows desktop
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            desktop/target
+          key: openform-windows-${{ hashFiles('desktop/Cargo.lock') }}
+      - run: npm ci
+      - run: npm run build
+      - run: cargo test --locked --release --manifest-path desktop/Cargo.toml
+      - run: cargo build --locked --release --manifest-path desktop/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenForm-Windows-x64
+          path: |
+            desktop/target/release/openform.exe
+            LICENSE
+            THIRD_PARTY_NOTICES.txt
+            docs/guide.md
+            docs/room.png

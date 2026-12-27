@@ -1,3 +1,5 @@
+import { desktop, saveNativeFile } from './native'
+import { notice } from './editor'
 import * as T from 'three'
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js'
 import { STLExporter } from 'three/addons/exporters/STLExporter.js'
@@ -9,6 +11,14 @@ import { fromTriangles } from './geometry'
 import { makeObject, release } from './view'
 import { type Part, white } from './model'
 export function download(name: string, content: BlobPart, type = 'application/octet-stream') {
+  if (desktop) {
+    void saveNativeFile(name, content)
+      .then((file) => {
+        if (file) notice('Exported ' + file)
+      })
+      .catch(notice)
+    return
+  }
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([content], { type }))
   link.download = name.replace(/[<>:"/\\|?*]/g, '_')
