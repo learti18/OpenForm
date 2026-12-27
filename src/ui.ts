@@ -1,4 +1,6 @@
 import {
+  Pentagon,
+  Spline,
   Box,
   MousePointer2,
   Pencil,
@@ -66,6 +68,8 @@ import { palette, round, glass, type Part } from './model'
 import { metrics } from './geometry'
 
 const icons = {
+  Pentagon,
+  Spline,
   Box,
   MousePointer2,
   Pencil,
@@ -166,6 +170,8 @@ const toolIcons = [
   'Orbit',
   'Hand',
   'ZoomIn',
+  'Spline',
+  'Pentagon',
 ]
 const hints = [
   'Click to select. Shift-click to add. Drag to select multiple objects.',
@@ -176,12 +182,14 @@ const hints = [
   'Drag on the ground. Shift lifts vertically. Type X, Y, Z offsets.',
   'Drag horizontally or enter degrees. Shift adjusts by 1°.',
   'Drag horizontally or enter a scale factor.',
-  'Click to paint. Alt-click to sample a material.',
+  'Paint one face. Shift paints the whole object. Alt samples a finish.',
   'Click an object to remove it.',
   'Pick two points to measure the distance.',
   'Drag to orbit. Right-drag to pan. Scroll to zoom.',
   'Drag to pan the view. Scroll to zoom.',
   'Drag up or down to zoom.',
+  'Pick two endpoints, then set the bulge with a click or signed distance.',
+  'Pick the center. Set a radius or type radius, sides. Default is six sides.',
 ]
 export const folded = new Set<string>(),
   expanded = new Set<string>()
@@ -296,10 +304,9 @@ export function refresh(ed: Editor) {
       toolIcons[i],
       i > 10 ? 19 : 20,
       ed.tool === tools[i] ? 'active' : '',
-    ).replace('</button>', i < 11 ? `<span>${tools[i]}</span></button>` : '</button>')
-  $('tools').innerHTML = tools
-    .slice(0, 11)
-    .map((t, i) => ([1, 4, 8, 10].includes(i) ? '<i></i>' : '') + tool(i))
+    ).replace('</button>', i < 11 || i >= 14 ? `<span>${tools[i]}</span></button>` : '</button>')
+  $('tools').innerHTML = [0, 1, 2, 3, 14, 15, 4, 5, 6, 7, 8, 9, 10]
+    .map((i) => ([1, 4, 8, 10].includes(i) ? '<i></i>' : '') + tool(i))
     .join('')
   $('camera').innerHTML =
     tool(11) +

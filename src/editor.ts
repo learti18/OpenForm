@@ -32,9 +32,28 @@ export const tools = [
   'Orbit',
   'Pan',
   'Zoom',
+  'Arc',
+  'Polygon',
 ] as const
 export type Tool = (typeof tools)[number]
-export const keys = ['Space', 'L', 'R', 'C', 'P', 'M', 'Q', 'S', 'B', 'E', 'T', 'O', 'H', 'Z']
+export const keys = [
+  'Space',
+  'L',
+  'R',
+  'C',
+  'P',
+  'M',
+  'Q',
+  'S',
+  'B',
+  'E',
+  'T',
+  'O',
+  'H',
+  'Z',
+  'A',
+  'G',
+]
 let timer = 0
 export function notice(message: unknown) {
   $('notice').textContent = message instanceof Error ? message.message : String(message)
@@ -124,6 +143,7 @@ export class Editor {
           part.h !== prev.h ||
           part.d !== prev.d ||
           part.finish !== prev.finish ||
+          JSON.stringify(part.faceFinishes) !== JSON.stringify(prev.faceFinishes) ||
           JSON.stringify(part.triangles) !== JSON.stringify(prev.triangles)
         )
           changed.set(part.component, part)
@@ -131,8 +151,8 @@ export class Editor {
       for (const p of this.doc.parts) {
         const src = p.component && changed.get(p.component)
         if (src && src.kind === p.kind) {
-          const { w, h, d, finish, triangles, points } = src
-          Object.assign(p, { w, h, d, finish, triangles, points })
+          const { w, h, d, finish, triangles, points, faceFinishes } = src
+          Object.assign(p, { w, h, d, finish, triangles, points, faceFinishes })
         }
       }
     }

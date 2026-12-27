@@ -16,6 +16,7 @@ export type Part = {
   d: number
   angle: number
   finish: string
+  faceFinishes?: Record<number, string>
   points?: Point[]
 }
 type SavedView = {
@@ -195,6 +196,23 @@ export function parseProject(raw: string): Project {
         Math.abs(Math.hypot(...p.q) - 1) > 0.00001)
     )
       fail()
+    if (p.faceFinishes !== undefined) {
+      const m = p.faceFinishes
+      if (
+        !m ||
+        typeof m !== 'object' ||
+        Array.isArray(m) ||
+        new Set(Object.values(m)).size > 256 ||
+        !Object.entries(m).every(
+          ([k, v]) =>
+            /^(0|[1-9][0-9]{0,5})$/.test(k) &&
+            Number(k) < 300000 &&
+            typeof v === 'string' &&
+            /^#[a-f0-9]{6}$/i.test(v),
+        )
+      )
+        fail()
+    }
     if (p.component !== undefined && (!Number.isSafeInteger(p.component) || p.component < 1)) fail()
     if (p.group !== undefined && (!Number.isSafeInteger(p.group) || p.group < 1)) fail()
     if (

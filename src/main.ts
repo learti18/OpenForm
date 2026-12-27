@@ -1,6 +1,8 @@
 import { desktop, native, openNativeFile, type Inspection } from './native'
 import { geometry } from './geometry'
 import './style.css'
+import { alongPath } from './sweep'
+import { stitch } from './topology'
 import license from '../LICENSE?raw'
 import notices from '../THIRD_PARTY_NOTICES.txt?raw'
 import { sectionLines, sectionSvg, partsList } from './drawings'
@@ -183,6 +185,7 @@ const menus: Record<string, MenuItem[]> = {
     ...(desktop ? ([['inspect', 'Inspect solid…', 'Scan']] as MenuItem[]) : []),
     ['box', 'Box by dimensions…', 'Box'],
     ['cylinder', 'Cylinder by dimensions…', 'Circle'],
+    ['faces', 'Create faces from edges', 'SquareDashed'],
     ['Profiles', 'Profile tools…', 'Layers'],
     ['Solids', 'Solid tools…', 'Blend'],
     ['rotate3d', 'Rotate around axis…', 'Move3D'],
@@ -191,6 +194,7 @@ const menus: Record<string, MenuItem[]> = {
     ['shortcuts', 'All shortcuts', 'Keyboard'],
   ],
   Profiles: [
+    ['follow', 'Follow path', 'Spline'],
     ['walls', 'Offset walls…', 'Square'],
     ['loft', 'Taper and twist…', 'Layers'],
     ['revolve', 'Revolve…', 'RotateCw'],
@@ -244,7 +248,13 @@ function menu(name: string, origin: DOMRect) {
 let oldSpacing = 0.1
 function paint(color: string) {
   ed.finish = color
-  if (ed.ids.length) ed.edit(() => ed.selected.forEach((p) => (p.finish = color)))
+  if (ed.ids.length && ed.tool !== 'Paint')
+    ed.edit(() =>
+      ed.selected.forEach((p) => {
+        p.finish = color
+        delete p.faceFinishes
+      }),
+    )
   else ed.setTool('Paint')
 }
 function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
@@ -281,6 +291,22 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
       return
     case 'rename':
       promptFor('Rename model', ed.doc.title, (s) => ed.edit(() => (ed.doc.title = s)))
+      return
+    case 'follow':
+      ed.edit(() => {
+        const path = ed.selected.find((p) => p.kind === 'line')
+        const profile = ed.selected.find((p) => p.kind !== 'line')
+        if (!path || !profile || ed.selected.length !== 2)
+          throw Error('Select a section and a line or arc path')
+        const spec = alongPath(profile, path)
+        ed.remove()
+        ed.ids = [addPart(ed.doc, spec).id]
+      })
+      return
+    case 'faces':
+      ed.edit(() => {
+        ed.ids = stitch(ed.doc, ed.selected, ed.finish, true)
+      })
       return
     case 'inspect':
       inspectSelection()

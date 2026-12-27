@@ -1,8 +1,9 @@
 import * as T from 'three'
 import { type Editor, measure, notice, $, transform } from './editor'
 import { lengthInMeters, footprint, round, type Part, type Point, graphite } from './model'
-import { place, position, resizeFace, up, orient, stretchPatch } from './geometry'
+import { paintFace, place, position, resizeFace, up, orient, stretchPatch } from './geometry'
 import { makeObject, release } from './view'
+import { autoFace, polygonPoints, arcPoints } from './topology'
 const V = T.Vector3
 type Hit = T.Intersection | undefined
 function normalOf(hit: Hit) {
@@ -20,6 +21,8 @@ export function gestures(ed: Editor) {
     q: T.Quaternion
     plane: T.Plane
     points: Point[]
+    chord?: Point
+    sides?: number
     support?: number
     face?: number
     before: string
@@ -71,7 +74,8 @@ export function gestures(ed: Editor) {
       ? new V(-Math.sign(dir.x), 0, 0)
       : new V(0, 0, -Math.sign(dir.z))
   }
-  const drawing = () => ['Rectangle', 'Line', 'Circle', 'Measure'].includes(ed.tool)
+  const drawing = () =>
+    ['Rectangle', 'Line', 'Circle', 'Measure', 'Arc', 'Polygon'].includes(ed.tool)
   function point(hit: Hit, plane?: T.Plane) {
     const p = plane
       ? v.ray.ray.intersectPlane(plane, new V())
@@ -163,11 +167,18 @@ export function gestures(ed: Editor) {
     const points = [...d.points, [x, z] as Point]
     const close = ed.tool === 'Line' && d.points.length >= 3 && r * v.scale < 9 && !finishLine
     const spec: Partial<Part> =
-      ed.tool === 'Rectangle'
-        ? { kind: 'box', name: 'Rectangle', x: x / 2, z: z / 2, w: Math.abs(x), d: Math.abs(z) }
-        : ed.tool === 'Circle'
-          ? { kind: 'circle', name: 'Circle', w: round(2 * r), d: round(2 * r) }
-          : footprint(close || finishLine ? d.points : points, close)
+      ed.tool === 'Polygon'
+        ? {
+            ...footprint(polygonPoints(r, Math.atan2(z, x), d.sides ?? 6), true),
+            name: 'Regular polygon',
+          }
+        : ed.tool === 'Arc' && d.chord
+          ? { ...footprint(arcPoints(d.chord, x), false), name: 'Arc' }
+          : ed.tool === 'Rectangle'
+            ? { kind: 'box', name: 'Rectangle', x: x / 2, z: z / 2, w: Math.abs(x), d: Math.abs(z) }
+            : ed.tool === 'Circle'
+              ? { kind: 'circle', name: 'Circle', w: round(2 * r), d: round(2 * r) }
+              : footprint(close || finishLine ? d.points : points, close)
     const p: Part = {
       id: 0,
       name: 'Profile',
@@ -193,7 +204,11 @@ export function gestures(ed: Editor) {
     reset()
     ed.edit(() => {
       if (replace && ed.selected.length === 1) Object.assign(ed.selected[0], spec)
-      else ed.ids = [ed.add(spec).id]
+      else {
+        const created = ed.add(spec)
+        const faces = autoFace(ed.doc, created, ed.finish)
+        ed.ids = faces.length ? faces : [created.id]
+      }
     })
   }
   function draw(d: Draft, end: T.Vector3, commit: boolean) {
@@ -217,13 +232,30 @@ export function gestures(ed: Editor) {
     const a = end.clone().sub(d.base).applyQuaternion(d.q.clone().invert())
     const x = round(a.x),
       z = round(a.z)
+    if (ed.tool === 'Arc') {
+      if (!d.chord) {
+        if (commit && Math.hypot(x, z) > 0) d.chord = [x, z]
+        measure.value = round(Math.hypot(x, z)) + ' m'
+        if (!d.chord) show(shape(d, x, z))
+        return
+      }
+      const [cx, cz] = d.chord
+      const bulge = ed.grid((cx * z - cz * x) / Math.hypot(cx, cz))
+      const arc = shape(d, bulge, 0)
+      measure.value = bulge + ' m'
+      if (commit) create(arc)
+      else show(arc)
+      return
+    }
     const p = shape(d, x, z)
     measure.value =
       ed.tool === 'Rectangle'
         ? round(p.w) + ', ' + round(p.d)
-        : ed.tool === 'Circle'
-          ? round(p.w / 2) + ' m'
-          : round(Math.hypot(x - d.points.at(-1)![0], z - d.points.at(-1)![1])) + ' m'
+        : ed.tool === 'Polygon'
+          ? round(Math.hypot(x, z)) + ' m, ' + (d.sides ?? 6)
+          : ed.tool === 'Circle'
+            ? round(p.w / 2) + ' m'
+            : round(Math.hypot(x - d.points.at(-1)![0], z - d.points.at(-1)![1])) + ' m'
     if (!commit) {
       show(p)
       return
@@ -279,7 +311,19 @@ export function gestures(ed: Editor) {
   function exact(d: Draft, raw: string, replace = false) {
     const values = raw.split(',').map(lengthInMeters)
     const [a, b, h] = values
-    if (ed.tool === 'Rectangle' || ed.tool === 'Circle') {
+    if (ed.tool === 'Arc') {
+      if (!d.chord) {
+        if (!a && !b) throw Error('Use a nonzero chord')
+        d.chord = [a, b ?? 0]
+        measure.value = ''
+        notice('Set the arc bulge')
+        return
+      }
+      create(shape(d, a, 0), replace)
+    } else if (ed.tool === 'Polygon') {
+      d.sides = b ?? 6
+      create(shape(d, a, 0), replace)
+    } else if (ed.tool === 'Rectangle' || ed.tool === 'Circle') {
       if (ed.tool === 'Rectangle' && b === undefined)
         throw Error('Enter width, depth. Example 4m, 2m')
       create(shape(d, a, b ?? 0), replace)
@@ -327,12 +371,21 @@ export function gestures(ed: Editor) {
     }
     if (ed.tool === 'Paint') {
       if (e.altKey) {
-        ed.finish = p!.finish
+        ed.finish = p!.faceFinishes?.[hit?.faceIndex ?? -1] ?? p!.finish
         ed.refresh()
         return
       }
-      if (!ed.ids.includes(p!.id)) ed.select(p)
-      ed.edit(() => ed.selected.forEach((part) => (part.finish = ed.finish)))
+      if (!e.shiftKey && hit?.faceIndex != null) {
+        ed.edit(() => paintFace(p!, hit.faceIndex!, ed.finish))
+      } else {
+        if (!ed.ids.includes(p!.id)) ed.select(p)
+        ed.edit(() =>
+          ed.selected.forEach((part) => {
+            part.finish = ed.finish
+            delete part.faceFinishes
+          }),
+        )
+      }
       return
     }
     const base = point(hit)

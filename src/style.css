@@ -222,7 +222,7 @@ canvas {
   scrollbar-width: none;
 }
 #tools button {
-  height: clamp(42px, 6.6vh, 62px);
+  height: clamp(40px, 5.8vh, 60px);
   min-height: 40px;
   width: 100%;
   flex-direction: column;
@@ -873,7 +873,7 @@ dialog input[type='color'] {
   content: attr(data-kind);
   position: absolute;
   background: #087955;
-  color: #191a18;
+  color: white;
   left: 14px;
   top: 14px;
   padding: 4px 7px;

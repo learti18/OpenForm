@@ -21,16 +21,31 @@ export function release(object: T.Object3D) {
   object.traverse((o) => {
     if (o instanceof T.Mesh || o instanceof T.Line) {
       o.geometry.dispose()
-      o.material.dispose()
+      for (const mat of [o.material].flat()) mat.dispose()
     }
   })
+}
+function materialsFor(g: T.BufferGeometry, p: Part) {
+  if (!p.faceFinishes) return surface(p.finish, p.kind === 'bush')
+  const colors = new Map<string, number>()
+  g.clearGroups()
+  const count = g.index?.count ?? g.getAttribute('position').count
+  for (let start = 0; start < count; start += 3) {
+    const color = p.faceFinishes[start / 3] ?? p.finish
+    if (!colors.has(color)) colors.set(color, colors.size)
+    const index = colors.get(color)!
+    const last = g.groups.at(-1)
+    if (last && last.materialIndex === index) last.count += 3
+    else g.addGroup(start, 3, index)
+  }
+  return Array.from(colors.keys(), (c) => surface(c, p.kind === 'bush'))
 }
 export function makeObject(p: Part): Renderable {
   const g = geometry(p)
   const obj =
     p.kind === 'line'
       ? new T.Line(g, new T.LineBasicMaterial({ color: p.finish }))
-      : new T.Mesh(g, surface(p.finish, p.kind === 'bush'))
+      : new T.Mesh(g, materialsFor(g, p))
   obj.userData.id = p.id
   obj.userData.flat = !p.h && p.kind !== 'line'
   obj.name = p.name
@@ -250,20 +265,21 @@ export class View {
       if (prev) release(prev)
       const obj = makeObject(p)
       if (obj instanceof T.Mesh) {
-        const mat = obj.material as T.MeshStandardMaterial
-        if (this.style === 'Monochrome') {
-          mat.map = null
-          mat.color.set(0xfafafa)
-        }
-        if (this.style === 'X-ray') {
-          mat.transparent = true
-          mat.opacity = 0.17
-          mat.depthWrite = false
-        }
-        if (active) mat.emissive.setHex(0x693609)
-        if (obj.userData.flat) {
-          mat.polygonOffsetFactor = -1
-          mat.polygonOffsetUnits = -1
+        for (const mat of [obj.material].flat() as T.MeshStandardMaterial[]) {
+          if (this.style === 'Monochrome') {
+            mat.map = null
+            mat.color.set(0xfafafa)
+          }
+          if (this.style === 'X-ray') {
+            mat.transparent = true
+            mat.opacity = 0.17
+            mat.depthWrite = false
+          }
+          if (active) mat.emissive.setHex(0x693609)
+          if (obj.userData.flat) {
+            mat.polygonOffsetFactor = -1
+            mat.polygonOffsetUnits = -1
+          }
         }
         if (active || (p.kind !== 'bush' && this.edges)) {
           const line = new T.LineSegments(

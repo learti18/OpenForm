@@ -104,8 +104,7 @@ export function resizeFace(p: Part, normal: T.Vector3, distance: number) {
 
 // A boolean result is triangle soup. Recover the contiguous planar patch under
 // the cursor, then stretch the adjacent faces by moving shared vertices too.
-export function stretchPatch(part: Part, face: number, amount: number) {
-  const g = geometry(part)
+function planarPatch(g: T.BufferGeometry, part: Part, face: number) {
   const a = g.getAttribute('position')
   const read = (i: number) => new T.Vector3().fromBufferAttribute(a, i)
   const triangle = (i: number) => new T.Triangle(read(i), read(i + 1), read(i + 2))
@@ -142,7 +141,37 @@ export function stretchPatch(part: Part, face: number, amount: number) {
     for (let j = i; j < i + 3; j++) vertices.add(key(j))
     for (const edge of edges(i)) todo.push(...(neighbors.get(edge) ?? []))
   }
+  return { a, vertices, key, read, normal, epsilon, plane, seen }
+}
+export function paintFace(part: Part, face: number, color: string) {
+  if (!part.h || part.kind === 'line') {
+    part.finish = color
+    delete part.faceFinishes
+    return
+  }
+  const source = geometry(part)
+  const g = source.index ? source.toNonIndexed() : source
+  const painted = { ...part.faceFinishes }
+  try {
+    const side = source.groups[0]
+    const indices =
+      part.kind === 'circle' && side && face * 3 < side.count
+        ? Array.from({ length: side.count / 3 }, (_, i) => i)
+        : Array.from(planarPatch(g, part, face).seen, (i) => i / 3)
+    for (const i of indices) {
+      if (color === part.finish) delete painted[i]
+      else painted[i] = color
+    }
+    part.faceFinishes = Object.keys(painted).length ? painted : undefined
+  } finally {
+    g.dispose()
+    if (g !== source) source.dispose()
+  }
+}
+export function stretchPatch(part: Part, face: number, amount: number) {
   if (!amount) return
+  const g = geometry(part)
+  const { a, vertices, key, read, normal, epsilon, plane } = planarPatch(g, part, face)
   for (let i = 0; i < a.count; i++) {
     const v = read(i)
     if (vertices.has(key(i))) v.addScaledVector(normal, amount)
