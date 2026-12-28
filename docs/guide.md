@@ -8,6 +8,12 @@ In the web edition, open the built `index.html` with a desktop browser that supp
 
 Click the title to rename the document. Save with **Ctrl+S**. On Windows, choose a destination the first time. Save again to update the same file. **Ctrl+Shift+S** chooses a different file. After an undo, redo or project switch, OpenForm asks for the destination again. A recovery copy is stored in `%LOCALAPPDATA%\OpenForm\recovery.openform`. The web version downloads an editable `.openform` file. **File → Open or import** restores that file or adds a GLB, DAE, STL or OBJ. Save before opening a different project. In the web edition the last workspace is stored in this browser when local storage is available. Storage quotas, private browsing, moving the HTML file or clearing browser data can remove access to this copy. Always keep an explicit file for important work. History lasts for the current session.
 
+## Explore a nested assembly
+
+Open `Alder.openform` from the portable folder or the repository's `examples` directory. The 113-part sideboard has a case, two slatted doors, three drawers and a frame. With Select active, double-click the assembly and then the top drawer. Press **F** to frame it. Pick its front, choose **Edit → Make unique**, and change the finish. Return to **Model** and press **F** again to compare the three drawer fronts. Undo the color and the unlink operation separately.
+
+The dimensions are the 1,800 mm width, 460 mm case depth and 580 mm case height above the legs. The open drawer extends beyond the case. This exercise omits runners and joinery.
+
 ## Make a room with a window
 
 1. Create a new model. Choose **Tools → Box by dimensions**. Enter `5 m, 4 m, 3 m` and leave the base center at `0, 0, 0`. Press **Create**.
@@ -41,7 +47,7 @@ Click the title to rename the document. Save with **Ctrl+S**. On Windows, choose
 | F | Fit the model. **View → Fit selection** isolates framing around selected parts. |
 | Escape | Cancel a gesture and return to Select. |
 | Ctrl+A, Ctrl+D, Delete | Select visible parts, duplicate or remove selection. |
-| Ctrl+G, Ctrl+Shift+G | Group or ungroup. Groups work as selection sets. |
+| Ctrl+G, Ctrl+Shift+G | Create a nested group or remove one level of grouping. |
 | Ctrl+Z, Ctrl+Y | Undo or redo. |
 | ? | Show keyboard shortcuts. |
 
@@ -68,6 +74,10 @@ To make trim, draw a rectangular section and a separate open polyline, then sele
 On Windows, select one solid and use **Tools → Inspect solid**. Check boundary edges, inconsistent winding, non-manifold edges and degenerate triangles. Clean edge counts do not rule out self-intersection.
 
 ## Work with assemblies
+
+Select parts and press **Ctrl+G**. Group that assembly with another part to nest it. With Select active, double-click a group or choose **Edit → Edit selected group** to isolate the next level. The path at the top left shows where you are. New parts enter this group. **Esc** in Select returns one level and the **Model** button returns to the root. Undo and redo return to the root.
+
+While editing a group, geometry exports and the parts list cover only its visible members. Saving the project preserves the whole document. A duplicate gets fresh group IDs below the current level. Measurements whose two hosts are copied follow the new parts. Hidden parts retain their place in the hierarchy when grouping and ungrouping. Show their layers before moving or copying a complete assembly since those commands operate on visible selections.
 
 - Expand a layer and choose **Draw here** to set the destination. Assign selected objects to a layer from Properties. Removing a layer transfers its contents to the first remaining layer.
 - Select parts in the desired order. Choose **Tools → Solid tools**. Union combines them. Subtract uses the first object as the target. Intersection retains the common volume. Use closed solids and check the result before exporting. These operations replace their inputs with a mesh and retain the first finish.

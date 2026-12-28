@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 $portable = Join-Path $PSScriptRoot '..\releases\portable'
 New-Item -ItemType Directory -Force -Path $portable | Out-Null
 Copy-Item -LiteralPath 'desktop\target\release\openform.exe' -Destination (Join-Path $portable 'OpenForm.exe')
-Copy-Item -LiteralPath 'LICENSE','THIRD_PARTY_NOTICES.txt','docs\guide.md','docs\room.png' -Destination $portable
+Copy-Item -LiteralPath 'LICENSE','THIRD_PARTY_NOTICES.txt','docs\guide.md','docs\room.png','examples\Alder.openform' -Destination $portable
 $metadata = cargo metadata --format-version 1 --locked --manifest-path desktop/Cargo.toml --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw 'Failed to obtain desktop dependency licenses' }
 $notices = New-Object System.Text.StringBuilder

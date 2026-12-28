@@ -25,3 +25,4 @@ jobs:
             THIRD_PARTY_NOTICES.txt
             docs/guide.md
             docs/room.png
+            examples/Alder.openform

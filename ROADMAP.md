@@ -22,5 +22,5 @@ See the [workflow comparison](docs/parity.md) for tested behavior and outstandin
 
 - Expand neutral file exchange, prioritizing GLB materials, DXF blocks and legacy POLYLINE records, IFC structure and preservation of layer and material metadata.
 - Evaluate native SKP interoperability separately with documented redistribution rights and independently authored test files. The existing build has no SKP dependency.
-- Add pinned, editable dimensions, page layouts, print previews and title blocks.
+- Extend attached dimensions with radial and angle tools, page layouts, print previews and title blocks.
 - Improve accessibility and tablet workflows, run cross-browser tests and sign the Windows packages and validate Mac and Linux hosts.

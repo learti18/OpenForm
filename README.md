@@ -14,6 +14,12 @@ Use **File → New model** for a blank document. Press **R**, pick a point, type
 
 Read the [modeling guide](docs/guide.md) for a room-and-window exercise, shortcuts, units, drawing exports and file behavior.
 
+## Try an assembly
+
+Open [Alder.openform](examples/Alder.openform) with **File → Open or import**. Double-click the case and then the open drawer to edit just that drawer. Use **Esc** twice to return to the whole model. The three labels measure the width, case height and depth. The sample is a modeling exercise. It omits joinery and runners.
+
+![Alder Sideboard with attached dimensions](docs/alder.png)
+
 ## Build from source
 
 Install Node.js 22.13 or later in the 22.x line and npm. In the project folder, run
@@ -40,7 +46,7 @@ The executable embeds the complete editor and needs no development server. Run `
 
 - Draw on the ground or a face. Create rectangles, circular profiles, arcs, polylines, regular and freeform polygons, numeric boxes and cylinders. Snap to a grid, endpoints and midpoints.
 - Extrude, resize, move, rotate, scale and repeat parts. Create wall rings, tapered or twisted solids, revolved shapes and profile sweeps along open paths. Stitch coplanar lines into faces or split a flat face with a chord. Combine solids with union, subtraction or intersection.
-- Attach dimensions that follow part edits, enter fractional inches and export labeled PNG images. Inspect area and volume. Paint individual faces or whole parts, use layers and selection groups, create linked instances and save camera views.
+- Attach dimensions that follow part edits, enter fractional inches and export labeled PNG images. Inspect area and volume. Paint individual faces or whole parts, use layers and isolate nested groups, create linked instances and save camera views.
 - Work in perspective or parallel projection with orbit, pan, fit, axis-aligned views, section clipping, shadows and X-ray display.
 - Save editable JSON documents, import GLB, COLLADA, OBJ and STL, and export OBJ, STL, GLB, PNG, section SVG and parts CSV. Undo and redo are session-local.
 - Windows adds native file dialogs, atomic writes, a recovery file, Rust solid inspection and partial ASCII DXF import and export.

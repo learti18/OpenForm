@@ -42,3 +42,7 @@ The topology module splits coplanar line segments at crossings and traverses dir
 `src/dimensions.ts` handles normalized local anchors, camera projection and distance formatting. The project may store up to 2,000 dimensions. SVG markup contains only numeric geometry and validated unit strings. PNG export composites the SVG over a copy of the WebGL frame.
 
 The Rust DXF reader handles units, entity boundaries and grouped faces in `desktop/src/dxf.rs`. Its [profile reader](../desktop/src/dxf/profiles.rs) decodes [lightweight polyline](https://help.autodesk.com/cloudhelp/2024/ENU/AutoCAD-DXF/files/GUID-748FC305-F3F2-4F74-825A-61F04D757A50.htm) vertices, [bulges](https://help.autodesk.com/view/ACD/2026/ENU/?guid=GUID-0741E831-599E-4CBF-91E1-8ADBCFD6556D) and [arc fields](https://help.autodesk.com/view/ACD/2025/ENU/?guid=GUID-0B14D8F1-0EBA-44BF-9108-57D8CE614BC8). `src/dxf.ts` maps those planes into the editor using the [arbitrary axis algorithm](https://help.autodesk.com/cloudhelp/2025/ENU/AutoCAD-DXF/files/GUID-E19E5B42-0CC7-4EBA-B29F-5E1D595149EE.htm).
+
+## Group paths
+
+The editor stores transforms on each part in world space. An optional `parents` array runs from the outermost ancestor to the parent of the part's immediate `group`. A single group ID still works. Validation enforces one parent per group and caps depth at 32. Editing a group scopes the viewport, creation, selection and visible exports. Neither the isolation path nor the selection is serialized. See `src/groups.ts` and `tests/unit/groups.test.ts`.

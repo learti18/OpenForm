@@ -900,3 +900,30 @@ dialog input[type='color'] {
   font-size: 11px;
   border-radius: 4px;
 }
+
+#scope:not(:empty) {
+  position: absolute;
+  z-index: 3;
+  top: 62px;
+  left: 18px;
+  max-width: calc(100% - 145px);
+  display: flex;
+  overflow: auto;
+  align-items: center;
+  border-radius: 6px;
+  background: #282923;
+  color: #e7e6dc;
+  box-shadow: 0 2px 8px #25211c22;
+}
+#scope button {
+  flex: none;
+  font-size: 12px;
+  padding: 0 10px;
+}
+#scope button:disabled {
+  opacity: 1;
+  color: var(--accent);
+}
+#scope svg {
+  flex: none;
+}

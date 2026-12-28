@@ -1,3 +1,4 @@
+import { membership, pathOf, regroup, commonScope } from './groups'
 import { desktop, native, openNativeFile, type Inspection } from './native'
 import { dxfParts, type DxfDrawing } from './dxf'
 import { geometry, worldGeometry } from './geometry'
@@ -172,6 +173,8 @@ const menus: Record<string, MenuItem[]> = {
     ['array', 'Linear array…', 'Layers'],
     ['group', 'Group', 'Group', 'Ctrl G'],
     ['ungroup', 'Ungroup', 'Ungroup', 'Ctrl Shift G'],
+    ['editGroup', 'Edit selected group', 'Group'],
+    ['exitGroup', 'Close group', 'Ungroup'],
     ['delete', 'Delete', 'Trash2', 'Del'],
   ],
   View: [
@@ -318,7 +321,7 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
           throw Error('Select a section and a line or arc path')
         const spec = alongPath(profile, path)
         ed.remove()
-        ed.ids = [addPart(ed.doc, spec).id]
+        ed.ids = [addPart(ed.doc, { ...spec, ...membership(commonScope([profile, path])) }).id]
       })
       return
     case 'faces':
@@ -422,14 +425,15 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
       ed.cancel()
       ed.ids = ed.visible.map((p) => p.id)
       break
+    case 'editGroup':
+      ed.enterGroup()
+      return
+    case 'exitGroup':
+      ed.exitGroup(arg === undefined ? undefined : i)
+      return
     case 'group':
     case 'ungroup':
-      ed.edit(() => {
-        if (!selected.length) throw Error('Select objects first')
-        const group =
-          op === 'group' ? Math.max(0, ...ed.doc.parts.map((p) => p.group || 0)) + 1 : undefined
-        selected.forEach((p) => (p.group = group))
-      })
+      ed.edit(() => regroup(ed.doc, selected, ed.scope, op === 'ungroup'))
       return
     case 'linked':
       ed.edit(() => ed.linkedCopy())
@@ -574,6 +578,7 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
                 const part = addPart(ed.doc, {
                   ...spec,
                   name: title,
+                  ...membership(pathOf(p)),
                   layer: p.layer,
                   finish: p.finish,
                   id: p.id,
@@ -871,7 +876,7 @@ async function readFile(f: File) {
           const existing = ed.doc.layers.find((l) => l.name === spec.layer)
           if (existing) existing.hidden = false
           else ed.doc.layers.push({ name: spec.layer, hidden: false })
-          return addPart(ed.doc, spec).id
+          return addPart(ed.doc, { ...spec, ...membership(ed.scope) }).id
         })
         if (drawing.skipped)
           notice(`Skipped ${drawing.skipped} unsupported or paper-space entities`)
@@ -930,7 +935,14 @@ window.addEventListener('keydown', (e) => {
     return
   }
   if (e.key === 'Escape') {
-    popup.hidden = true
+    if (!popup.hidden) {
+      popup.hidden = true
+      return
+    }
+    if (ed.scope.length && ed.tool === 'Select') {
+      ed.exitGroup()
+      return
+    }
     ed.setTool('Select')
     ed.select()
     v.render()

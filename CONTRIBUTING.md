@@ -4,7 +4,7 @@ Small, reproducible improvements are welcome. Start with a bug example, a test, 
 
 ## Development
 
-Use Node.js 22.13+ in the 22.x line, npm and Git. Fork the repository once it is hosted. Clone your fork and create a branch such as `fix/profile-closing`. From a local source archive you can start with `git init -b main` if there is no checkout.
+Use Node.js 22.13+ in the 22.x line, npm and Git. Fork [OpenForm](https://github.com/learti18/OpenForm/fork). Clone your fork and create a branch such as `fix/profile-closing`. From a local source archive you can start with `git init -b main` if there is no checkout.
 
 ```sh
 npm ci

@@ -63,6 +63,7 @@ import {
   Ellipsis,
   Menu,
 } from 'lucide'
+import { inside } from './groups'
 import { keys, tools, $, type Editor } from './editor'
 import { tile } from './finishes'
 import { palette, round, glass, type Part } from './model'
@@ -250,7 +251,10 @@ function properties(ed: Editor) {
     btn('dims', 'Show selection dimensions', 'Ruler', 16, ed.view.dimensions ? 'active' : 'icon') +
       btn('copy', 'Duplicate', 'Copy', 16) +
       btn('delete', 'Delete', 'Trash2', 16),
-    info +
+    (ed.editableGroup !== undefined
+      ? `<div class="fields"><button data-action="editGroup">${icon('Group', 16)} Edit group ${ed.editableGroup}</button></div>`
+      : '') +
+      info +
       `<div class="fields"><label>Layer<select data-field="layer">${ed.doc.layers.map((l) => `<option ${l.name === p.layer ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label></div>`,
   )
 }
@@ -259,7 +263,10 @@ function scene(ed: Editor) {
     .map((l, i) => {
       const show = expanded.has(l.name) || !!filter
       const parts = ed.doc.parts.filter(
-        (p) => p.layer === l.name && p.name.toLowerCase().includes(filter.toLowerCase()),
+        (p) =>
+          inside(p, ed.scope) &&
+          p.layer === l.name &&
+          p.name.toLowerCase().includes(filter.toLowerCase()),
       )
       if (filter && !parts.length) return ''
       return `<div class="row ${l.hidden ? 'dim' : ''}">${btn('expand:' + i, 'Expand ' + l.name, show ? 'ChevronDown' : 'ChevronRight', 14)}<button class="rowname" data-action="layer:${i}" title="Select layer contents">${icon(show ? 'FolderOpen' : 'Folder', 17)}<span>${esc(l.name)}</span><small class="count">${parts.length}</small></button>${btn('hide:' + i, (l.hidden ? 'Show ' : 'Hide ') + l.name, l.hidden ? 'EyeOff' : 'Eye', 16)}</div>${show ? `<div class="children"><div class="row"><button data-action="active:${i}">${l.name === ed.layer ? 'Drawing here' : 'Draw here'}</button>${btn('renameLayer:' + i, 'Rename layer', 'Pencil', 14)}${btn('deleteLayer:' + i, 'Remove layer', 'Trash2', 14)}</div>${parts.map((p) => `<div class="row ${ed.ids.includes(p.id) ? 'selected' : ''}"><button class="rowname" data-action="pick:${p.id}">${icon(p.component ? 'Component' : 'Box', 15)}<span>${esc(p.name)}</span></button></div>`).join('')}</div>` : ''}`
@@ -319,6 +326,16 @@ export function refresh(ed: Editor) {
     btn('fit', 'Zoom extents (F)', 'Maximize', 18) +
     '<i></i>' +
     btn('view:Home', 'Home view', 'House', 18)
+  $('scope').innerHTML = ed.scope.length
+    ? `<button data-action="exitGroup:0">Model</button>` +
+      ed.scope
+        .map(
+          (id, i) =>
+            `${icon('ChevronRight', 14)}<button data-action="exitGroup:${i + 1}" ${i + 1 === ed.scope.length ? 'disabled' : ''}>Group ${id}</button>`,
+        )
+        .join('') +
+      btn('exitGroup', 'Close group (Esc)', 'X', 15)
+    : ''
   $('viewMode').innerHTML =
     `<button id="projection" data-action="Projection">${icon('Box', 16)}${'isPerspectiveCamera' in v.camera ? 'Perspective' : 'Parallel'}${icon('ChevronDown', 13)}</button><button data-action="Style">${icon('Cuboid', 16)}${v.style}${icon('ChevronDown', 13)}</button>`
   $('rename').innerHTML = `<span>${esc(ed.doc.title)}</span>${icon('ChevronDown', 14)}`

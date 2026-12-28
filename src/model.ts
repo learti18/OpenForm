@@ -1,3 +1,4 @@
+import { checkGroups } from './groups'
 export type Point = [number, number]
 export type Part = {
   id: number
@@ -7,6 +8,7 @@ export type Part = {
   q?: [number, number, number, number]
   triangles?: number[]
   group?: number
+  parents?: number[]
   component?: number
   x: number
   y: number
@@ -255,7 +257,7 @@ export function parseProject(raw: string): Project {
     }
     ids.add(p.id)
   }
-  if (vertices > 50000) fail()
+  if (vertices > 50000 || !checkGroups(doc.parts)) fail()
   if (doc.dimensions !== undefined) {
     if (!Array.isArray(doc.dimensions) || doc.dimensions.length > 2000) fail()
     for (const mark of doc.dimensions) {

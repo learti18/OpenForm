@@ -489,8 +489,57 @@ test('attached dimensions update, export with PNG, reopen and undo deletion', as
   await expect(label).toHaveCount(0)
   await page.keyboard.press('Control+z')
   await expect(label).toContainText('mm')
+  await page.keyboard.press('Control+a')
+  await page.keyboard.press('Control+d')
+  expect((await model(page)).dimensions?.[1].start.part).toBe(2)
+  await page.keyboard.press('Control+z')
   await page.keyboard.press('e')
   await label.click()
   await expect(label).toHaveCount(0)
   expect((await model(page)).parts).toHaveLength(1)
+})
+
+test('nested groups isolate, add new members, duplicate and ungroup one level', async ({
+  page,
+}) => {
+  await box(page, '2,1,1', '-2,0,0')
+  await box(page, '2,1,1', '1,0,0')
+  await page.keyboard.press('Control+a')
+  await page.keyboard.press('Control+g')
+  await box(page, '1,1,2', '4,0,0')
+  await page.keyboard.press('Control+a')
+  await page.keyboard.press('Control+g')
+  const doc = await model(page)
+  expect(doc.parts.map((p) => [p.parents, p.group])).toEqual([
+    [[2], 1],
+    [[2], 1],
+    [undefined, 2],
+  ])
+  await click(page, 'editGroup')
+  await expect(page.locator('#scope')).toContainText('Group 2')
+  await page.keyboard.press('Control+a')
+  await expect(page.locator('#side')).toContainText('3 objects selected')
+  await click(page, 'Projection')
+  await click(page, 'view:Top')
+  await page.mouse.dblclick(609, 460)
+  await expect(page.locator('#scope')).toContainText('Group 1')
+  await page.keyboard.press('Control+a')
+  await expect(page.locator('#side')).toContainText('2 objects selected')
+  await box(page, '1,1,1', '0,2,0')
+  expect((await model(page)).parts[3]).toMatchObject({ parents: [2], group: 1 })
+  await page.keyboard.press('Escape')
+  await expect(page.locator('#scope')).not.toContainText('Group 1')
+  await page.keyboard.press('Control+d')
+  const copies = (await model(page)).parts.slice(4)
+  expect(copies.map((p) => [p.parents, p.group])).toEqual([
+    [[2], 3],
+    [[2], 3],
+    [[2], 3],
+  ])
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Control+Shift+g')
+  expect((await model(page)).parts.map((p) => p.group)).toEqual([1, 1, undefined, 1, 3, 3, 3])
+  await page.keyboard.press('Control+z')
+  await page.reload()
+  expect((await model(page)).parts[5]).toMatchObject({ parents: [2], group: 3 })
 })

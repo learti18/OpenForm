@@ -1,3 +1,4 @@
+import { inside, pathOf, lastGroupId, copyMembership, membership, commonScope } from './groups'
 import { desktop, native } from './native'
 import {
   History,
@@ -92,9 +93,33 @@ export class Editor {
     const map = new Map(this.doc.parts.map((p) => [p.id, p]))
     return this.ids.map((i) => map.get(i)).filter((p): p is Part => !!p)
   }
+  get scope() {
+    return this.view.scope
+  }
+  get editableGroup() {
+    return commonScope(this.selected)[this.scope.length]
+  }
+  enterGroup() {
+    const id = this.editableGroup
+    if (id === undefined) {
+      notice('Select one group to edit')
+      return
+    }
+    this.setTool('Select')
+    this.scope.push(id)
+    this.ids = []
+    this.update()
+  }
+  exitGroup(level = this.scope.length - 1) {
+    if (level < 0 || level >= this.scope.length) return
+    this.setTool('Select')
+    const prior = this.scope.splice(level)
+    this.ids = this.visible.filter((p) => pathOf(p)[level] === prior[0]).map((p) => p.id)
+    this.update()
+  }
   get visible() {
-    return this.doc.parts.filter((p) =>
-      this.doc.layers.some((l) => l.name === p.layer && !l.hidden),
+    return this.doc.parts.filter(
+      (p) => inside(p, this.scope) && this.doc.layers.some((l) => l.name === p.layer && !l.hidden),
     )
   }
   grid(n: number) {
@@ -104,6 +129,7 @@ export class Editor {
     return JSON.stringify(this.doc)
   }
   update() {
+    while (this.scope.length && !this.doc.parts.some((p) => inside(p, this.scope))) this.scope.pop()
     const ids = new Set(this.visible.map((p) => p.id))
     this.ids = this.ids.filter((i) => ids.has(i))
     if (!this.doc.layers.some((l) => l.name === this.layer)) this.layer = this.doc.layers[0].name
@@ -170,10 +196,10 @@ export class Editor {
             old = previous.get(a.part)
           return (
             p &&
-            old &&
-            p.kind === old.kind &&
-            p.points?.length === old.points?.length &&
-            p.triangles?.length === old.triangles?.length
+            (!old ||
+              (p.kind === old.kind &&
+                p.points?.length === old.points?.length &&
+                p.triangles?.length === old.triangles?.length))
           )
         }),
       )
@@ -205,6 +231,7 @@ export class Editor {
     this.cancel()
     if (desktop) void native('detach').catch(notice)
     const before = this.snapshot()
+    this.scope.length = 0
     this.history.doc = doc
     this.layer = doc.layers[0].name
     this.ids = []
@@ -219,15 +246,17 @@ export class Editor {
   undo(redo = false) {
     this.cancel()
     this.history.step(redo)
+    this.scope.length = 0
     if (desktop) void native('detach').catch(notice)
     this.ids = []
     this.persist()
     this.update()
   }
   select(p?: Part, toggle = false, single = false) {
+    const group = p && pathOf(p)[this.scope.length]
     const ids =
-      p?.group && !single
-        ? this.visible.filter((x) => x.group === p.group).map((x) => x.id)
+      group && !single
+        ? this.visible.filter((x) => pathOf(x)[this.scope.length] === group).map((x) => x.id)
         : p
           ? [p.id]
           : []
@@ -259,7 +288,12 @@ export class Editor {
   }
   add(spec: Partial<Part>) {
     this.doc.layers.find((l) => l.name === this.layer)!.hidden = false
-    return addPart(this.doc, { layer: this.layer, finish: this.finish, ...spec })
+    return addPart(this.doc, {
+      layer: this.layer,
+      finish: this.finish,
+      ...spec,
+      ...membership(this.scope),
+    })
   }
   remove() {
     this.doc.parts = this.doc.parts.filter((p) => !this.ids.includes(p.id))
@@ -282,18 +316,30 @@ export class Editor {
     )
       throw Error('Choose 1–200 copies within the 10,000 part limit')
     this.ids = []
-    let group = Math.max(0, ...this.doc.parts.map((p) => p.group ?? 0))
+    let group = lastGroupId(this.doc)
+    const marks = this.doc.dimensions?.slice() ?? []
     for (let i = 1; i <= n; i++) {
       const groups = new Map<number, number>()
+      const remap = new Map<number, number>()
       for (const part of parts) {
         const { id, ...spec } = part
-        if (spec.group) {
-          if (!groups.has(spec.group)) groups.set(spec.group, ++group)
-          spec.group = groups.get(spec.group)
-        }
-        const p = addPart(this.doc, spec)
+        const p = addPart(this.doc, {
+          ...spec,
+          ...copyMembership(part, this.scope.length, groups, () => ++group),
+        })
+        remap.set(id, p.id)
         place(p, position(part).addScaledVector(delta, i))
         this.ids.push(p.id)
+      }
+      for (const mark of marks) {
+        const a = remap.get(mark.start.part ?? -1),
+          b = remap.get(mark.end.part ?? -1)
+        if (a && b)
+          this.doc.dimensions!.push({
+            ...mark,
+            start: { ...mark.start, part: a },
+            end: { ...mark.end, part: b },
+          })
       }
     }
   }
@@ -306,6 +352,7 @@ export class Editor {
         this.doc.parts = this.doc.parts.filter((p) => p.id !== target.id && p.id !== profile.id)
         const p = addPart(this.doc, {
           ...result,
+          ...membership(pathOf(target)),
           layer: target.layer,
           finish: target.finish,
           name: target.name,
@@ -332,7 +379,12 @@ export class Editor {
       this.edit(() => {
         this.remove()
         this.ids = [
-          addPart(this.doc, { ...spec, layer: parts[0].layer, finish: parts[0].finish }).id,
+          addPart(this.doc, {
+            ...spec,
+            ...membership(commonScope(parts)),
+            layer: parts[0].layer,
+            finish: parts[0].finish,
+          }).id,
         ]
       })
     } catch (e) {

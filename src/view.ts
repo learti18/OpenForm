@@ -1,5 +1,6 @@
 import { dimensionSvg } from './dimensions'
 import type { Dimension } from './model'
+import { inside } from './groups'
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { geometry, orient, position, up } from './geometry'
@@ -83,6 +84,7 @@ export class View {
     new T.PlaneGeometry(500, 500),
     new T.ShadowMaterial({ color: 0x455062, opacity: 0.21 }),
   )
+  scope: number[] = []
   dimensions = false
   showAnnotations = true
   pending?: Dimension
@@ -264,7 +266,7 @@ export class View {
     this.visibleParts.clear()
     const seen = new Set<number>()
     for (const p of doc.parts) {
-      if (!visible.has(p.layer)) continue
+      if (!visible.has(p.layer) || !inside(p, this.scope)) continue
       this.visibleParts.set(p.id, p)
       seen.add(p.id)
       const active = selected.includes(p.id)

@@ -1,3 +1,4 @@
+import { membership, commonScope } from './groups'
 import * as T from 'three'
 import { orient, position, place } from './geometry'
 import { addPart, footprint, type Project, type Point, type Part } from './model'
@@ -161,11 +162,13 @@ export function stitch(doc: Project, parts: Part[], finish: string, explicit = f
     if (explicit) throw Error('Connect the ends or draw across a face to form a new region')
     return []
   }
+  const groups = membership(commonScope(parts))
   const ids = new Set(parts.map((p) => p.id))
   doc.parts = doc.parts.filter((p) => !ids.has(p.id))
   function make(points: Point[], closed: boolean) {
     const p = addPart(doc, {
       ...footprint(points, closed),
+      ...groups,
       layer: base.layer,
       q: q.toArray(),
       finish: closed ? (flat[0]?.finish ?? finish) : base.finish,
@@ -178,7 +181,7 @@ export function stitch(doc: Project, parts: Part[], finish: string, explicit = f
   return newIds
 }
 
-// Only automatically join touching geometry on the same layer. Skip grouped
+// Only automatically join touching geometry on the same layer. Skip other groups
 // and linked geometry so a new line cannot silently change other instances.
 export function autoFace(doc: Project, line: Part, finish: string) {
   if (line.kind !== 'line') return []
@@ -188,7 +191,7 @@ export function autoFace(doc: Project, line: Part, finish: string) {
     (p) =>
       p !== line &&
       p.layer === line.layer &&
-      !p.group &&
+      p.group === line.group &&
       !p.component &&
       !p.h &&
       ['box', 'circle', 'line', 'path'].includes(p.kind),

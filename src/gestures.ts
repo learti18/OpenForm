@@ -1,3 +1,4 @@
+import { pathOf } from './groups'
 import { anchor, perpendicular, formatDistance } from './dimensions'
 import type { Anchor } from './model'
 import * as T from 'three'
@@ -674,7 +675,18 @@ export function gestures(ed: Editor) {
           for (const [id, o] of v.objects)
             if (bounds.containsPoint(v.screen(new T.Box3().setFromObject(o).getCenter(new V()))))
               ids.push(id)
-          ed.ids = [...new Set(ids)]
+          const picked = new Set(ids)
+          const groups = new Set(
+            ed.visible
+              .filter((p) => picked.has(p.id))
+              .map((p) => pathOf(p)[ed.scope.length])
+              .filter(Boolean),
+          )
+          if (!e.altKey && groups.size)
+            for (const p of ed.visible) {
+              if (groups.has(pathOf(p)[ed.scope.length])) picked.add(p.id)
+            }
+          ed.ids = [...picked]
           ed.update()
         } else start(e)
         clear()
@@ -684,6 +696,9 @@ export function gestures(ed: Editor) {
       notice(err)
     }
     down = undefined
+  })
+  c.addEventListener('dblclick', (e) => {
+    if (ed.tool === 'Select' && e.button === 0 && ed.editableGroup !== undefined) ed.enterGroup()
   })
   c.addEventListener('pointercancel', () => ed.cancel())
   window.addEventListener('keydown', (e) => {
