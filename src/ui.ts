@@ -1,4 +1,5 @@
 import {
+  Tag,
   Camera,
   ArrowLeft,
   ArrowRight,
@@ -71,6 +72,7 @@ import {
   Ellipsis,
   Menu,
 } from 'lucide'
+import { largeTools } from './toolset'
 import { inside } from './groups'
 import { keys, tools, $, type Editor } from './editor'
 import { tile } from './finishes'
@@ -78,6 +80,7 @@ import { palette, round, glass, type Part } from './model'
 import { metrics } from './geometry'
 
 const icons = {
+  Tag,
   Camera,
   ArrowLeft,
   ArrowRight,
@@ -202,18 +205,18 @@ const toolIcons = [
   'Spline',
 ]
 const hints = [
-  'Shift toggles. Ctrl adds. Ctrl+Shift removes. Drag to select multiple objects.',
+  'Shift toggles. Ctrl adds. Ctrl+Shift removes. Drag right to enclose, left to cross.',
   'Click vertices. Arrows lock direction. Close at the start or press Enter for a line.',
   'Pick opposite corners or type width, depth. Ctrl centers. Arrows lock the plane.',
   'Pick a center, then a radius. Type a length for precision.',
-  'Pull outward to extrude. Push a new profile inward to cut its supporting solid.',
-  'Drag on the ground. Shift lifts vertically. Type X, Y, Z offsets.',
+  'Pull to extrude. Push inward to cut. Double-click another face to repeat.',
+  'Click two points. Ctrl toggles copy. Type X, Y, Z offsets, then x4 or /4 for copies.',
   'Drag horizontally or enter degrees. Shift adjusts by 1°.',
   'Drag horizontally or enter a scale factor.',
   'Paint one face. Shift paints the whole object. Alt samples a finish.',
-  'Click an object to remove it.',
+  'Click a highlighted seam to merge faces. Click inside a part to erase it.',
   'Pick two points to measure the distance.',
-  'Drag to orbit. Right-drag to pan. Scroll to zoom.',
+  'Drag to orbit. Shift-drag to pan. Double-click to center.',
   'Drag to pan the view. Scroll to zoom.',
   'Drag up or down to zoom.',
   'Pick two endpoints, then set the bulge with a click or signed distance.',
@@ -230,6 +233,7 @@ const hints = [
   'Click a point to attach the text. Click a label to edit its position.',
   'Click a configured part to toggle its travel. Set travel in Tools.',
   'Click terrain to apply the brush. Hold Shift to reverse a rise or fall.',
+  'Pick a face near its edge. Move inward or outward and click, or type a distance.',
 ]
 export const folded = new Set<string>(),
   expanded = new Set<string>()
@@ -351,9 +355,13 @@ export function refresh(ed: Editor) {
       i > 10 ? 19 : 20,
       !ed.nav && ed.tool === tools[i] ? 'active' : '',
     ).replace('</button>', i < 11 || i >= 14 ? `<span>${tools[i]}</span></button>` : '</button>')
-  $('tools').innerHTML = [0, 1, 2, 3, 14, 15, 4, 5, 6, 7, 8, 9, 10, 16]
-    .map((i) => ([1, 4, 8, 10].includes(i) ? '<i></i>' : '') + tool(i))
-    .join('')
+  $('tools').classList.toggle('large', ed.largeTools)
+  $('tools').setAttribute('aria-label', ed.largeTools ? 'Large Tool Set' : 'Modeling tools')
+  $('tools').innerHTML = ed.largeTools
+    ? largeTools(ed, icon)
+    : [0, 1, 2, 3, 14, 15, 4, 5, 6, 7, 8, 9, 10, 16]
+        .map((i) => ([1, 4, 8, 10].includes(i) ? '<i></i>' : '') + tool(i))
+        .join('')
   $('camera').innerHTML =
     btn('previous', 'Previous view (Alt + Left)', 'ArrowLeft', 17, 'historyButton') +
     btn('next', 'Next view (Alt + Right)', 'ArrowRight', 17, 'historyButton') +
@@ -363,15 +371,31 @@ export function refresh(ed: Editor) {
     tool(13) +
     btn(
       'nav:Zoom Window',
-      'Zoom window (Shift Z)',
+      'Zoom window (Shift W)',
       'Scan',
       18,
       ed.nav === 'Zoom Window' ? 'active' : 'windowZoom',
     ) +
-    btn('fit', 'Zoom extents (F)', 'Maximize', 18) +
+    btn('fit', 'Zoom extents (Shift Z)', 'Maximize', 18) +
     '<i></i>' +
     btn('view:Home', 'Home view', 'House', 18) +
     btn('view:Iso', 'Isometric direction', 'Box', 18)
+  if (ed.largeTools) {
+    $('camera').innerHTML =
+      btn('previous', 'Previous view (Alt + Left)', 'ArrowLeft', 17, 'historyButton') +
+      btn('next', 'Next view (Alt + Right)', 'ArrowRight', 17, 'historyButton') +
+      '<i></i>' +
+      btn('view:Home', 'Home view', 'House', 18) +
+      btn('view:Iso', 'Isometric direction', 'Box', 18) +
+      ['Top', 'Front', 'Right', 'Back', 'Left', 'Bottom']
+        .map(
+          (name) =>
+            `<button class="elevation" data-pick="view:${name}" title="${name} view">${name}</button>`,
+        )
+        .join('') +
+      '<i></i>' +
+      btn('fit', 'Zoom Extents (Shift Z)', 'Maximize', 18)
+  }
   $('scope').innerHTML = ed.scope.length
     ? `<button data-action="exitGroup:0">Model</button>` +
       ed.scope
@@ -384,6 +408,32 @@ export function refresh(ed: Editor) {
     : ''
   $('viewMode').innerHTML =
     `<button id="projection" data-action="Projection">${icon('Box', 16)}${v.projection === 'TwoPoint' ? 'Two-point' : v.projection}${icon('ChevronDown', 13)}</button><button data-action="Style">${icon('Cuboid', 16)}${v.style}${icon('ChevronDown', 13)}</button>`
+  if (v.projection === 'TwoPoint') {
+    const percent = Math.round(v.shift * 1000) / 10
+    $('viewMode').insertAdjacentHTML(
+      'beforeend',
+      `<label id="shiftControl" title="Reframe vertically without tilting the camera. Double-click to center.">Lens shift<input id="lensShift" type="range" min="-100" max="100" step="0.1" value="${percent}" aria-label="Vertical lens shift in percent"><output>${percent}%</output></label>`,
+    )
+    const slider = $<HTMLInputElement>('lensShift')
+    const output = $('shiftControl').querySelector('output')!
+    let recorded = false
+    slider.oninput = () => {
+      if (!recorded) v.history.push(v.state())
+      recorded = true
+      v.shiftLens(slider.valueAsNumber / 100)
+      output.textContent = slider.value + '%'
+    }
+    slider.onchange = () => {
+      recorded = false
+      slider.blur()
+    }
+    $('shiftControl').ondblclick = () => {
+      v.history.push(v.state())
+      v.shiftLens(0)
+      slider.value = '0'
+      output.textContent = '0%'
+    }
+  }
   $('rename').innerHTML = `<span>${esc(ed.doc.title)}</span>${icon('ChevronDown', 14)}`
   document.title = ed.doc.title + ' — OpenForm'
   $('saved').innerHTML = icon(ed.saved ? 'Check' : 'CircleHelp', 16)
@@ -398,9 +448,9 @@ export function refresh(ed: Editor) {
     const help = {
       'Zoom Window': 'Drag a rectangle around the area to enlarge.',
       'Align View': 'Click a face to look straight at it.',
-      'Position Camera': 'Click a surface to place the camera above it.',
-      'Look Around': 'Drag to turn your head. Esc exits.',
-      Walk: 'Drag to look. WASD or arrows to walk. Q and E change height. Esc exits.',
+      'Position Camera': 'Click a floor to stand there, or drag from the floor to a target.',
+      'Look Around': 'Drag to look around. Type an eye height and press Enter.',
+      Walk: 'Drag or use WASD. Ctrl runs, Shift lifts, Alt passes through walls. Esc exits.',
     }
     $('hint').innerHTML = `<b>${ed.nav}</b><span class="clip">${help[ed.nav]}</span>`
   }

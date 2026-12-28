@@ -35,7 +35,7 @@ Unit tests exercise validation, dimensions, transforms, volume, sections and CSV
 
 The Rust Windows host serves the built HTML from an embedded asset, restricts webview navigation to the application and resolves native calls through the event loop. See [desktop build and runtime notes](../desktop/README.md). The web edition uses localStorage and browser file downloads. The desktop edition uses a single recovery file.
 
-The topology module splits coplanar line segments at crossings and traverses directed edges to recover bounded regions. These become independent extrudable polygons. It does not maintain a global topology database. The path sweep uses miter planes in path coordinates. Optional faceFinishes store color overrides keyed by triangle index. New topology from a solid operation currently loses those overrides.
+The topology module splits coplanar line segments at crossings and traverses directed edges to recover bounded regions. Negative boundary walks are assigned to their smallest enclosing positive region. Each profile can carry normalized `holes` loops. Triangle interior samples identify the source material. Merging splits partial edges, cancels shared spans and verifies area conservation. Dimension references move to replacement faces. `src/offset.ts` uses the same topology for insets. These become independent extrudable polygons. It does not maintain a global topology database. The path sweep uses miter planes in path coordinates. Optional faceFinishes store color overrides keyed by triangle index. New topology from a solid operation currently loses those overrides.
 
 ## Measurements and DXF
 
@@ -49,6 +49,6 @@ The editor stores transforms on each part in world space. An optional `parents` 
 
 ## Camera and lettering
 
-The perspective solver in `src/camera.ts` fits all transformed vertices against four frustum planes. The projection, lens and orbit target are part of each camera bookmark. The back and forward stacks are independent of model undo. `src/navigation.ts` handles window zoom, face alignment, eye placement, walking and looking.
+The perspective solver in `src/camera.ts` fits all transformed vertices against four frustum planes. The projection, vertical shift, lens and orbit target are part of each camera bookmark. The back and forward stacks are independent of model undo. `src/navigation.ts` handles window zoom, face alignment, eye placement, walking and looking. `src/walk.ts` tests small motion steps against chunked world-space triangles from visible model objects. A downward ray checks the nearby floor. `src/toolset.ts` defines paired tools with original glyphs and Lucide icons, and `src/windowPick.ts` tests enclosure or overlap of projected triangles and lines.
 
 The bundled Latin glyph paths are derived from Inter under SIL OFL 1.1. The generated data in `assets/lettering.json` retains the source credit. The license is included in `THIRD_PARTY_NOTICES.txt`. To regenerate the outlines from the installed dependency, use `python scripts/lettering.py` with fonttools and brotli installed. The build reads the checked-in outlines without a Python dependency.

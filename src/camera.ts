@@ -5,6 +5,7 @@ export type CameraState = {
   target: number[]
   perspective: boolean
   twoPoint?: boolean
+  shift?: number
   zoom: number
   fov?: number
 }

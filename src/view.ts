@@ -67,7 +67,9 @@ export class View {
   sun = new T.DirectionalLight(0xfff6e6, 2.06)
   renderer = new T.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true })
   canvas = this.renderer.domElement
+  backEdges = false
   fov = 35
+  shift = 0
   history = new ViewHistory()
   camera: T.OrthographicCamera | T.PerspectiveCamera = new T.PerspectiveCamera(
     this.fov,
@@ -179,6 +181,26 @@ export class View {
     this.controls.minZoom = 0.001
     this.controls.maxZoom = 1000
     this.controls.rotateSpeed = 0.64
+    let lastMiddle: PointerEvent | undefined, pressed: PointerEvent | undefined
+    this.canvas.addEventListener('pointerdown', (e) => {
+      pressed = e.button === 1 ? e : undefined
+    })
+    this.canvas.addEventListener('pointerup', (e) => {
+      if (
+        e.button !== 1 ||
+        !pressed ||
+        Math.hypot(e.clientX - pressed.clientX, e.clientY - pressed.clientY) > 4
+      )
+        return
+      if (
+        lastMiddle &&
+        e.timeStamp - lastMiddle.timeStamp < 420 &&
+        Math.hypot(e.clientX - lastMiddle.clientX, e.clientY - lastMiddle.clientY) < 6
+      ) {
+        this.centerAt(e)
+        lastMiddle = undefined
+      } else lastMiddle = e
+    })
     this.controls.minDistance = 0.005
     let before: CameraState | undefined
     let lastWheel = 0
@@ -225,7 +247,19 @@ export class View {
       cam.left = -cam.right
       cam.top = this.height / 100
       cam.bottom = -cam.top
-    } else cam.aspect = this.width / this.height
+    } else {
+      cam.aspect = this.width / this.height
+      if (this.shift)
+        cam.setViewOffset(
+          this.width,
+          this.height,
+          0,
+          this.shift * this.height,
+          this.width,
+          this.height,
+        )
+      else cam.clearViewOffset()
+    }
     cam.updateProjectionMatrix()
     this.renderer.setSize(this.width, this.height)
     this.render()
@@ -244,6 +278,7 @@ export class View {
       target: this.controls.target.toArray(),
       perspective: this.projection !== 'Parallel',
       twoPoint: this.projection === 'TwoPoint',
+      shift: this.shift || undefined,
       zoom: this.camera.zoom,
       fov: this.fov,
     }
@@ -255,11 +290,37 @@ export class View {
     this.camera.position.fromArray(state.eye)
     if (this.camera instanceof T.PerspectiveCamera) this.camera.fov = this.fov
     this.camera.zoom = state.zoom
+    this.shift = state.twoPoint ? (state.shift ?? 0) : 0
+    this.resize()
     this.camera.updateProjectionMatrix()
     this.controls.update()
     this.render()
   }
+  shiftLens(value: number) {
+    if (!Number.isFinite(value) || Math.abs(value) > 1)
+      throw Error('Enter a lens shift from −100% to 100%')
+    if (this.projection !== 'TwoPoint') this.level()
+    this.shift = value
+    this.resize()
+  }
+  // Recenter on the existing subject by shifting the film plane. Near top
+  // and bottom views need a fresh elevation because there is no horizon.
+  level() {
+    if (this.projection === 'TwoPoint') return
+    const dir = this.camera.position.clone().sub(this.controls.target)
+    const span = Math.hypot(dir.x, dir.z)
+    const shift = dir.y / (2 * span * tangent(this.fov))
+    const keep = this.projection === 'Perspective' && Math.abs(shift) <= 0.45
+    if (keep) this.controls.target.y = this.camera.position.y
+    this.project('TwoPoint')
+    if (keep) this.shiftLens(shift)
+    else this.frameView()
+  }
   project(mode: Projection) {
+    if (mode !== 'TwoPoint' && this.shift) {
+      this.controls.target.y -= (this.shift * this.height) / this.scale
+      this.shift = 0
+    }
     const enabled = mode !== 'Parallel'
     const scale = this.scale
     const dir = this.camera.position.clone().sub(this.controls.target)
@@ -302,7 +363,7 @@ export class View {
     const zoom = Math.min(this.width / w, this.height / h)
     const offset = new V(
       (x + w / 2 - this.width / 2) / this.scale,
-      (this.height / 2 - y - h / 2) / this.scale,
+      (this.height / 2 - y - h / 2 - this.shift * this.height * (1 - 1 / zoom)) / this.scale,
       0,
     ).applyQuaternion(this.camera.quaternion)
     this.controls.target.add(offset)
@@ -316,6 +377,7 @@ export class View {
   }
   frameView(view?: string, ids?: number[], direction?: T.Vector3) {
     if ((view || direction) && this.projection === 'TwoPoint') this.project('Perspective')
+    if (this.shift) this.shiftLens(0)
     const target = this.controls.target
     const dir =
       direction?.clone() ??
@@ -395,7 +457,7 @@ export class View {
       this.visibleParts.set(p.id, p)
       seen.add(p.id)
       const active = selected.includes(p.id)
-      const sig = JSON.stringify([p, active, this.edges, this.style])
+      const sig = JSON.stringify([p, active, this.edges, this.style, this.backEdges])
       if (this.signatures.get(p.id) === sig) continue
       const prev = this.objects.get(p.id)
       if (prev) release(prev)
@@ -429,6 +491,23 @@ export class View {
           )
           line.renderOrder = active ? 5 : 1
           obj.add(line)
+          if (this.backEdges && !active) {
+            const behind = new T.LineSegments(
+              line.geometry.clone(),
+              new T.LineDashedMaterial({
+                color: 0x433e37,
+                transparent: true,
+                opacity: 0.54,
+                depthFunc: T.GreaterDepth,
+                depthWrite: false,
+                dashSize: 0.09,
+                gapSize: 0.07,
+              }),
+            )
+            behind.computeLineDistances()
+            behind.renderOrder = 2
+            obj.add(behind)
+          }
         }
       } else if (active) (obj.material as T.LineBasicMaterial).color.set(0xe37c09)
       this.signatures.set(p.id, sig)
@@ -471,7 +550,23 @@ export class View {
     const p = v.clone().project(this.camera)
     return new T.Vector2(((p.x + 1) * this.width) / 2, ((1 - p.y) * this.height) / 2)
   }
-  pointer(e: PointerEvent) {
+  centerAt(e: MouseEvent) {
+    this.history.push(this.state())
+    const hit = this.pointer(e)
+    const focus = hit?.point ?? this.controls.target
+    const forward = this.camera.getWorldDirection(new V())
+    const plane = new T.Plane().setFromNormalAndCoplanarPoint(forward, focus)
+    const picked = this.ray.ray.intersectPlane(plane, new V())
+    this.ray.setFromCamera(new T.Vector2(), this.camera)
+    const center = this.ray.ray.intersectPlane(plane, new V())
+    if (!picked || !center) return
+    const delta = picked.sub(center)
+    this.camera.position.add(delta)
+    this.controls.target.add(delta)
+    this.controls.update()
+    this.render()
+  }
+  pointer(e: MouseEvent) {
     const r = this.canvas.getBoundingClientRect()
     this.ray.params.Line.threshold = 5 / this.scale
     this.ray.setFromCamera(

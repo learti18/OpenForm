@@ -650,6 +650,11 @@ hr {
 #pointerLabel:empty {
   display: none;
 }
+#marquee.crossing {
+  border-style: dashed;
+  background: #7abc9729;
+  border-color: #468659;
+}
 #marquee {
   position: absolute;
   display: none;
@@ -1021,4 +1026,166 @@ dialog input[type='color'] {
   font-size: 13px;
   font-weight: 500;
   color: #ffce7b;
+}
+
+#walkOrigin {
+  position: absolute;
+  pointer-events: none;
+  width: 22px;
+  height: 22px;
+  transform: translate(-50%, -50%);
+  border: 1.5px solid #393831;
+  box-shadow: 0 0 0 1px white;
+  border-radius: 50%;
+  background:
+    linear-gradient(#393831, #393831) center/100% 2px no-repeat,
+    linear-gradient(#393831, #393831) center/2px 100% no-repeat,
+    #fff9;
+}
+
+#shiftControl {
+  background: #fdfdfb;
+  border: 1px solid #cfcfc8;
+  box-shadow: 0 1px 3px #292b2211;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #343631;
+  font-size: 12px;
+  padding: 0 11px;
+  min-height: 34px;
+}
+#lensShift {
+  margin: 0;
+  width: 112px;
+  cursor: ew-resize;
+  padding: 0;
+  accent-color: #ba620a;
+  background: none;
+}
+#shiftControl output {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  min-width: 46px;
+}
+@media (max-width: 1090px) {
+  #shiftControl {
+    position: absolute;
+    top: 40px;
+    left: 0;
+    white-space: nowrap;
+  }
+}
+/* Twenty paired rows, sized to keep every tool within the desktop viewport. */
+#tools.large {
+  --mark: #ffba57;
+  --tool-height: clamp(27px, calc((100dvh - 163px) / 20), 42px);
+  padding: 8px 5px;
+  gap: 0;
+  align-items: stretch;
+  border-right: 1px solid var(--line);
+}
+#tools.large [role='group'] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 2px;
+}
+#tools.large [role='group'] + [role='group'] {
+  border-top: 1px solid #494a46;
+  margin-top: 5px;
+  padding-top: 5px;
+}
+#tools.large button {
+  min-height: 0;
+  height: var(--tool-height);
+  border-radius: 5px;
+  color: #e6e5de;
+}
+#tools.large button svg {
+  fill: none;
+  width: min(calc(var(--tool-height) - 7px), 22px);
+  height: min(calc(var(--tool-height) - 7px), 22px);
+}
+#tools.large [data-glyph='MousePointer2'] svg {
+  fill: currentColor;
+}
+#tools.large
+  button:is(
+    [data-glyph='Eraser'],
+    [data-glyph='Pencil'],
+    [data-glyph='Push'],
+    [data-glyph='Move'],
+    [data-glyph='RotateCw'],
+    [data-glyph='Sweep']
+  ) {
+  color: #ff987c;
+}
+#tools.large button:is([data-glyph='Eraser'], [data-glyph='Pencil']) svg {
+  fill: #a64531;
+}
+#tools.large
+  button:is(
+    [data-glyph='Circle'],
+    [data-glyph='RectangleHorizontal'],
+    [data-glyph='Pentagon'],
+    [data-glyph='Orbit'],
+    [data-glyph='PaintBucket'],
+    [data-glyph='Tag']
+  ) {
+  color: #91cfb1;
+}
+#tools.large
+  button:is([data-glyph='Circle'], [data-glyph='RectangleHorizontal'], [data-glyph='Pentagon'])
+  svg {
+  fill: #385345;
+}
+#tools.large
+  button:is(
+    [data-glyph='Angle'],
+    [data-glyph='Tape'],
+    [data-glyph='Scale'],
+    [data-glyph='Distance']
+  ) {
+  color: #ffcb7c;
+}
+#tools.large button.active {
+  color: #231e18;
+  --mark: #642f0b;
+}
+#tools.large button.active svg {
+  fill-opacity: 0.3;
+}
+#tools.large button.active[data-glyph='MousePointer2'] svg {
+  fill-opacity: 1;
+}
+@media (max-width: 720px) {
+  #tools.large {
+    width: 62px;
+    padding-inline: 3px;
+  }
+}
+#tools.large + #viewport #camera {
+  padding: 4px 7px;
+  gap: 1px;
+}
+#camera .elevation {
+  font-size: 12px;
+  padding: 0 9px;
+  color: #e9e9e4;
+}
+@media (max-width: 1160px) {
+  #camera .elevation {
+    padding: 0 6px;
+  }
+}
+@media (max-width: 970px) {
+  #camera .elevation:nth-last-child(-n + 3) {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  #camera .elevation {
+    display: none;
+  }
 }

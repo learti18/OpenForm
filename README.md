@@ -10,9 +10,13 @@ For Windows x64, use the portable ZIP or the per-user installer from [Windows bu
 
 For the browser version, open `index.html` from its extracted folder in a desktop browser with WebGL 2 enabled. There is no account, subscription, installer or runtime server. The font, icons, textures and geometry kernel are bundled or generated locally. Chrome on Windows is the tested desktop environment.
 
-Use **File → New model** for a blank document. Press **R**, pick a point, type `4,3` and press Enter. Press **P**, click the face and enter `2.5`. Press **F** to frame it. Save an editable copy with **Ctrl+S**.
+Use **File → New model** for a blank document. Press **R**, pick a point, type `4,3` and press Enter. Press **P**, click the face and enter `2.5`. Press **Shift+Z** to frame it. Save an editable copy with **Ctrl+S**.
+
+The two-column Large Tool Set puts 40 commands beside the model. Use **View → Toolbars** to switch to labeled tools. Try **F** to offset a face, **G** to make a component or **Shift+S** to search. Use **Ctrl** during a move to copy. Type `x3` to repeat the copy or `/4` to divide the distance.
 
 The camera starts in perspective with a 35° vertical field of view. Try **Camera → Two-Point Perspective** for architecture or choose **Parallel Projection** and **Standard Views → Iso** for a technical view. **Draw** and **Tools** expose the sketch, editing, annotation and terrain commands. See the [Camera menu](docs/camera.png) and [Tools menu](docs/tool-menu.png).
+
+![Level architectural view with adjustable lens shift](docs/two-point.png)
 
 Read the [modeling guide](docs/guide.md) for a room-and-window exercise, shortcuts, units, drawing exports and file behavior.
 

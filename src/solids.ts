@@ -79,19 +79,25 @@ function outline(p: Part): Point[] {
   if (p.kind === 'path') return p.points!.map(([x, z]) => [x * p.w, -z * p.d])
   throw Error('Start with a rectangle, circle or closed polygon')
 }
+export function contours(p: Part) {
+  const loops = [
+    outline(p),
+    ...(p.holes ?? []).map((loop) => loop.map(([x, z]): Point => [x * p.w, -z * p.d])),
+  ]
+  loops.forEach((ring, i) => {
+    if (signedArea(ring) < 0 === (i === 0)) ring.reverse()
+  })
+  return loops
+}
 // Map kernel Z-up coordinates into the profile's own drawing plane.
 export async function sweep(p: Part, op: ProfileOp, a: number, b: number, c: number) {
-  const points = outline(p)
+  const points = contours(p)
   if (op === 'revolve')
-    points.forEach((pt) => {
+    points.flat().forEach((pt) => {
       pt[0] += p.w / 2 + a
       pt[1] += p.d / 2
     })
-  const area = points.reduce((sum, [x, y], i) => {
-    const next = points[(i + 1) % points.length]
-    return sum + x * next[1] - y * next[0]
-  }, 0)
-  if (area < 0) points.reverse()
+
   kernel ??= init({ locateFile: () => wasm }).then((m) => {
     m.setup()
     return m
@@ -133,17 +139,11 @@ export async function sweep(p: Part, op: ProfileOp, a: number, b: number, c: num
   }
 }
 
-import { footprint } from './model'
+import { profileSpec, signedArea } from './topology'
 export async function offsetProfile(p: Part, distance: number) {
-  const points = outline(p)
+  const points = contours(p)
   if (!distance) throw Error('Use a nonzero offset')
-  if (
-    points.reduce((sum, [x, y], i) => {
-      const [a, b] = points[(i + 1) % points.length]
-      return sum + x * b - y * a
-    }, 0) < 0
-  )
-    points.reverse()
+
   kernel ??= init({ locateFile: () => wasm }).then((m) => {
     m.setup()
     return m
@@ -153,17 +153,29 @@ export async function offsetProfile(p: Part, distance: number) {
   try {
     const result = input.offset(distance, 'Miter', 5)
     try {
-      const paths = result.toPolygons()
-      if (!paths.length) throw Error('The offset erased the entire profile')
-      return paths.map((path) => {
-        const profile = footprint(
-          path.map(([x, z]) => [x, -z]),
-          true,
-        )
-        const q = orient(p)
-        const origin = new Vector3(profile.x, p.h, profile.z).applyQuaternion(q).add(position(p))
-        return { ...profile, name: 'Offset', q: q.toArray(), x: origin.x, y: origin.y, z: origin.z }
-      })
+      const pieces = result.decompose()
+      try {
+        if (!pieces.length) throw Error('The offset erased the entire profile')
+        return pieces.map((piece) => {
+          const [outer, ...holes] = piece
+            .toPolygons()
+            .sort((a, b) => Math.abs(signedArea(b)) - Math.abs(signedArea(a)))
+            .map((ring) => ring.map(([x, z]): Point => [x, -z]))
+          const profile = profileSpec({ outer, holes })
+          const q = orient(p)
+          const origin = new Vector3(profile.x, p.h, profile.z).applyQuaternion(q).add(position(p))
+          return {
+            ...profile,
+            name: 'Offset',
+            q: q.toArray(),
+            x: origin.x,
+            y: origin.y,
+            z: origin.z,
+          }
+        })
+      } finally {
+        pieces.forEach((piece) => piece.delete())
+      }
     } finally {
       result.delete()
     }

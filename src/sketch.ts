@@ -51,6 +51,7 @@ export function flip(doc: Project, parts: Part[], center: Vector3, axis: number)
       .toArray()
     p.angle = 0
     place(p, position(p).sub(center).multiply(scale).add(center))
+    if (p.holes) p.holes = p.holes.map((loop) => loop.map(([x, z]) => [-x, z]))
     if (p.points) p.points = p.points.map(([x, z]) => [-x, z])
     if (p.triangles) {
       const a = p.triangles.slice()

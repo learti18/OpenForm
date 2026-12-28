@@ -8,9 +8,15 @@ In the web edition, open the built `index.html` with a desktop browser that supp
 
 Click the title to rename the document. Save with **Ctrl+S**. On Windows, choose a destination the first time. Save again to update the same file. **Ctrl+Shift+S** chooses a different file. After an undo, redo or project switch, OpenForm asks for the destination again. A recovery copy is stored in `%LOCALAPPDATA%\OpenForm\recovery.openform`. The web version downloads an editable `.openform` file. **File → Open or import** restores that file or adds a GLB, DAE, STL or OBJ. Save before opening a different project. In the web edition the last workspace is stored in this browser when local storage is available. Storage quotas, private browsing, moving the HTML file or clearing browser data can remove access to this copy. Always keep an explicit file for important work. History lasts for the current session.
 
+## Find a tool
+
+The default **Large Tool Set** has two columns on the left. The groups run from selection and materials through drawing, editing, measurement and navigation. Hover to see a name and shortcut. Use **View → Toolbars → Labeled tools** for a shorter bar with names. The layout is a local preference. The bottom bar offers standard directions in the large layout and camera tools in the labeled layout.
+
+Press **Shift+S** or **Ctrl+K** to look up a command. Press **?** for the shortcut list. **F** now means Offset, **Shift+Z** frames all visible geometry, **G** makes a component and **Shift+G** draws a polygon.
+
 ## Explore a nested assembly
 
-Open `Alder.openform` from the portable folder or the repository's `examples` directory. The 113-part sideboard has a case, two slatted doors, three drawers and a frame. With Select active, double-click the assembly and then the top drawer. Press **F** to frame it. Pick its front, choose **Edit → Make unique**, and change the finish. Return to **Model** and press **F** again to compare the three drawer fronts. Undo the color and the unlink operation separately.
+Open `Alder.openform` from the portable folder or the repository's `examples` directory. The 113-part sideboard has a case, two slatted doors, three drawers and a frame. With Select active, double-click the assembly and then the top drawer. Press **Shift+Z** to frame it. Pick its front, choose **Edit → Make unique**, and change the finish. Return to **Model** and press **Shift+Z** again to compare the three drawer fronts. Undo the color and the unlink operation separately.
 
 The dimensions are the 1,800 mm width, 460 mm case depth and 580 mm case height above the legs. The open drawer extends beyond the case. This exercise omits runners and joinery.
 
@@ -29,9 +35,15 @@ The dimensions are the 1,800 mm width, 460 mm case depth and 580 mm case height 
 
 **Camera → Standard Views** offers the six principal directions, Iso, three more upper corners and a low perspective angle. To make a drawing with equal scales on all three axes, select **Parallel Projection**, then **Iso**. For a building elevation, select Parallel and Front. In Perspective, **Field of View** changes the vertical lens angle between 5° and 120°. **Camera Angle** sets azimuth and elevation directly.
 
-**Two-Point Perspective** keeps the verticals parallel. It levels the lens and fits the model. Orbit around the vertical axis or pan to compose the image. Choose Perspective to unlock pitch. Selecting a standard direction while in two-point mode returns to Perspective.
+**Two-Point Perspective** keeps the verticals parallel. It levels the lens and preserves moderate viewing angles with vertical lens shift. For steep angles it frames the model afresh. Move the Lens shift slider to frame a roofline without tilting the camera. Double-click the control to center it. Orbit around the vertical axis or pan to compose the image. Choose Perspective to unlock pitch. Selecting a standard direction while in two-point mode returns to Perspective.
 
-Use **Shift+Z** to drag a zoom rectangle, **F** to fit, and **Alt+Left** or **Alt+Right** to step through camera history. **Align View to Face** looks along the picked normal and fits the part. **Position Camera** asks for eye height above the point you click. Drag to look around. **Walk** uses W, A, S, D or arrows to move and Q or E for height. There is no collision detection. Press Escape to return to selection. **View → Saved views** stores the lens and projection with the camera.
+Use **Shift+W** to drag a zoom rectangle, **Shift+Z** to fit, and **Alt+Left** or **Alt+Right** to step through camera history. **Align View to Face** looks along the picked normal and fits the part. **View → Saved views** stores the lens, shift and projection with the camera.
+
+### Walk through a model
+
+Choose **Camera → Position Camera** and set the eye height. Click the floor or drag from the floor to the point you want to face. Drag in **Look Around** to turn. Type an eye height and press Enter to adjust it.
+
+Choose **Camera → Walk**. Drag up or down from the crosshair to move forward or backward. Drag sideways to turn. Drag farther to move faster. Hold **Ctrl** to run, **Shift** to move vertically and sideways or **Alt** to pass through obstacles. The arrow keys or WASD move, and Q and E change height. Press Escape to exit. Walk checks visible meshes including windows, doors and stairs. It follows nearby treads up to 24 cm high. There is no gravity at a drop, and tight or angled passages may stop motion.
 
 ### Match a photograph
 
@@ -43,22 +55,25 @@ Choose **Camera → Match New Photo** and pick a local JPEG, PNG or WebP. Use a 
 
 | Command | How to use it |
 | --- | --- |
-| Space | Select. Shift-click toggles. Ctrl-click adds. Ctrl+Shift-click removes. Drag a window around object centers. Alt-click picks a single group member. |
+| Space | Select. Shift-click toggles. Ctrl-click adds. Ctrl+Shift-click removes. Drag left to right to enclose parts completely. Drag right to left to include anything the window crosses. Alt-click picks a single group member. |
 | R | Rectangle. Tap Ctrl to switch between corner and center starts. Click the start, then the opposite corner, or type signed width and depth separated by a comma. |
 | C | Circle. Pick the center, then set a radius. Circles use 64 sides. |
 | L | Line. Click consecutive points. Hold Shift to constrain a segment. Return to the first point to close a face. Enter finishes an open polyline. Typed pairs are relative to the first point. |
 | A | Arc. Click two endpoints and a bulge, or type a chord and then a signed bulge. |
-| G | Regular polygon. Pick a center and type `2m,8` for an octagon with a 2 m radius. |
+| G | Make Component. Name a selection, then copy it to share dimensions and finishes. Use Edit → Make unique to detach a copy. |
+| K | Show or hide dashed back edges. Shift+K activates the center arc. |
+| Shift+G | Regular polygon. Pick a center and type `2m,8` for an octagon with a 2 m radius. |
 | Ctrl+K | Find a tool or command. Use the up and down arrows, then Enter. |
-| P | Push/Pull. Click or drag a face along its normal. Enter a signed distance. Inward pulls on fresh profiles can remove material. |
-| M | Move. Drag horizontally or hold Shift to lift. For an exact translation, pick a part and enter X, Y, Z offsets, e.g. `0, 0, 40cm`. |
+| P | Push/Pull. Click or drag a face along its normal. Enter a signed distance. Inward pulls on fresh profiles can remove material. Double-click another cap to repeat the previous extrusion. |
+| M | Move. Drag horizontally or hold Shift to lift. Tap Ctrl to toggle copy. After copying, type `x3` to make three copies or `/4` to divide the original distance into four equal intervals. For an exact translation, pick a part and enter X, Y, Z offsets, e.g. `0, 0, 40cm`. |
 | Q | Rotate in plan. Drag left or right or enter degrees. Use **Tools → Rotate around axis** to tilt a part or selection. |
 | S | Uniform scale. Pick a part and enter a positive factor. Use Properties to change one dimension. |
 | B | Paint. Select a swatch and click a face. Shift-click paints the entire part. In Select mode a swatch applies immediately to the selection. Alt-click with Paint to sample a finish. |
-| E | Erase an object. Undo with Ctrl+Z. |
+| E | Click a highlighted shared boundary to merge flat faces. Click inside an object to erase it. Undo with Ctrl+Z. |
 | T | Measure between two points. The ruler in **Properties** shows live world-aligned selection dimensions. |
-| O, H, Z | Orbit, pan and zoom. Middle-drag orbits, right-drag pans and the wheel zooms. |
-| F | Fit the model. **View → Fit selection** isolates framing around selected parts. |
+| O, H, Z | Orbit, pan and zoom. Middle-drag orbits, Shift+middle-drag or right-drag pans and the wheel zooms. Double-click the wheel to center the point under the pointer. |
+| F | Offset. Pick a profile near an edge. Move inward or outward, then click or type a distance. With a single profile selected, a signed distance works immediately. Use a negative distance for an inset. |
+| Shift+Z | Fit the model. **View → Fit selection** isolates framing around selected parts. |
 | Escape | Cancel a gesture and return to Select. |
 | Ctrl+A, Ctrl+D, Delete | Select visible parts, duplicate or remove selection. |
 | Ctrl+G, Ctrl+Shift+G | Create a nested group or remove one level of grouping. |
@@ -90,7 +105,7 @@ Length fields also accept architectural input such as `6' 2 1/2"`, `1-1/2in` or 
 
 Right, Left and Up lock X, Y and Z respectively. Down releases the lock. For rectangles, circles and polygons the chosen axis is the normal to the drawing plane. For Line and Move it is the direction. Type one distance for a constrained line. The tool also accepts X, Y pairs from the first sketch point.
 
-To create a face from separate segments, end each line with Enter. Meeting endpoints on one sketch plane close a region. A chord across a flat rectangle can split it into two profiles. For explicit joining, select coplanar lines and use **Tools → Create faces from edges**. Nested holes and arbitrary intersecting solid surfaces need solid operations.
+To create a face from separate segments, end each line with Enter. Meeting endpoints on one sketch plane close a region. A chord across a flat rectangle can split it into two profiles. For explicit joining, select coplanar lines and use **Tools → Create faces from edges**. Draw a circle inside a flat rectangle. Delete the selected disk to leave an opening and pull the remaining frame. Offset, tapered extrusions and Follow Me also carry holes through the profile. When two flat faces share an edge, use the Eraser or select both and choose **Draw → Merge adjacent faces**. An Eraser click removes the whole shared boundary for that pair. The merged face takes the first finish. Automatic joining is limited to unlinked profiles in the same group and layer. Use solid tools for intersecting solids.
 
 To make trim, draw a rectangular section and a separate open polyline, then select both and choose **Tools → Profile tools → Follow path**. The section is centered on the path. Corners use miter joints. Both inputs are replaced, so duplicate source geometry first if needed.
 

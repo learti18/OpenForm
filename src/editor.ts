@@ -48,6 +48,7 @@ export const tools = [
   'Text',
   'Interact',
   'Sculpt',
+  'Offset',
 ] as const
 export type Tool = (typeof tools)[number]
 export const keys = [
@@ -66,19 +67,20 @@ export const keys = [
   'H',
   'Z',
   'A',
-  'G',
+  'Shift G',
   'D',
   'J',
   'Shift Space',
   'U',
   'V',
-  'K',
+  'Shift K',
   'I',
   'Y',
   'N',
   'Shift T',
   'Shift I',
   'Shift B',
+  'F',
 ]
 let timer = 0
 export function notice(message: unknown) {
@@ -109,6 +111,13 @@ export class Editor {
   stopNavigation = () => {}
   caption = ''
   brush = { radius: 2, rise: 0.5, stamp: false }
+  largeTools = (() => {
+    try {
+      return localStorage.getItem('openform.toolbar') !== 'labels'
+    } catch {
+      return true
+    }
+  })()
   eyeHeight = 1.65
   walkSpeed = 1.5
   setNavigation(mode: NavigationTool) {
@@ -173,7 +182,9 @@ export class Editor {
   snapshot() {
     return JSON.stringify(this.doc)
   }
+  revision = 0
   update() {
+    this.revision++
     while (this.scope.length && !this.doc.parts.some((p) => inside(p, this.scope))) this.scope.pop()
     const ids = new Set(this.visible.map((p) => p.id))
     this.ids = this.ids.filter((i) => ids.has(i))
@@ -217,6 +228,8 @@ export class Editor {
           part.d !== prev.d ||
           part.finish !== prev.finish ||
           JSON.stringify(part.faceFinishes) !== JSON.stringify(prev.faceFinishes) ||
+          JSON.stringify(part.points) !== JSON.stringify(prev.points) ||
+          JSON.stringify(part.holes) !== JSON.stringify(prev.holes) ||
           JSON.stringify(part.triangles) !== JSON.stringify(prev.triangles)
         )
           changed.set(part.component, part)
@@ -224,8 +237,8 @@ export class Editor {
       for (const p of this.doc.parts) {
         const src = p.component && changed.get(p.component)
         if (src && src.kind === p.kind) {
-          const { w, h, d, finish, triangles, points, faceFinishes } = src
-          Object.assign(p, { w, h, d, finish, triangles, points, faceFinishes })
+          const { w, h, d, finish, triangles, points, holes, faceFinishes } = src
+          Object.assign(p, { w, h, d, finish, triangles, points, holes, faceFinishes })
         }
       }
     }
@@ -350,10 +363,13 @@ export class Editor {
     this.doc.parts = this.doc.parts.filter((p) => !this.ids.includes(p.id))
     this.ids = []
   }
-  linkedCopy() {
-    if (!this.selected.length) throw Error('Select parts to create linked copies')
+  makeComponent() {
+    if (!this.selected.length) throw Error('Select parts to make a component')
     let link = Math.max(0, ...this.doc.parts.map((p) => p.component ?? 0))
     for (const p of this.selected) p.component ??= ++link
+  }
+  linkedCopy() {
+    this.makeComponent()
     this.duplicate()
   }
   duplicate(n = 1, delta = new T.Vector3(0.5, 0, 0.5)) {

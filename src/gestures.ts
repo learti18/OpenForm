@@ -1,3 +1,6 @@
+import { offsetHandle, applyOffset } from './offset'
+import { offsetProfile } from './solids'
+import { windowPick } from './windowPick'
 import { sculpt } from './terrain'
 import { contains, rotatedCorners, angleBetween, circularPoints, throughThree } from './sketch'
 import { pathOf } from './groups'
@@ -8,7 +11,7 @@ import { type Editor, measure, notice, $, transform } from './editor'
 import { lengthInMeters, footprint, round, type Part, type Point, graphite } from './model'
 import { paintFace, place, position, resizeFace, up, orient, stretchPatch } from './geometry'
 import { makeObject, release } from './view'
-import { autoFace, polygonPoints, arcPoints } from './topology'
+import { sharedEdges, dissolve, type Seam, autoFace, polygonPoints, arcPoints } from './topology'
 const V = T.Vector3
 type Hit = T.Intersection | undefined
 function normalOf(hit: Hit) {
@@ -30,6 +33,7 @@ export function gestures(ed: Editor) {
     markEnd?: T.Vector3
     chord?: Point
     sides?: number
+    offset?: number
     centered?: boolean
     startNormal?: T.Vector3
     direction?: T.Vector3
@@ -44,6 +48,11 @@ export function gestures(ed: Editor) {
   lasso.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none'
   v.host.append(lasso)
   let stroke: Point[] = []
+  let lastPull = 0
+  let previousStart: PointerEvent | undefined
+  let lastCopy: { before: string; ids: number[]; delta: T.Vector3; revision: number } | undefined
+  let copying = false,
+    offsetToken = 0
   let centered = false
   let lock: T.Vector3 | undefined
   const axisName = (axis: T.Vector3) =>
@@ -59,6 +68,7 @@ export function gestures(ed: Editor) {
     const plane = ed.tool !== 'Move' && ed.tool !== 'Line'
     indicator.textContent = [
       centered ? 'From center' : '',
+      copying ? 'Copy' : '',
       lock ? axisName(lock) + (plane ? ' normal' : ' axis') : '',
     ]
       .filter(Boolean)
@@ -95,6 +105,7 @@ export function gestures(ed: Editor) {
   let draft: Draft | undefined, down: PointerEvent | undefined
   let preview: T.Object3D | undefined, last: ((raw: string) => void) | undefined
   function clear() {
+    offsetToken++
     v.pending = undefined
     marker.hidden = true
     if (preview) release(preview)
@@ -111,11 +122,13 @@ export function gestures(ed: Editor) {
     down = undefined
   }
   ed.cancel = () => {
-    if (draft?.original.length) {
+    if (ed.tool !== 'Offset' && draft?.original.length) {
       ed.selected.forEach((p, i) => Object.assign(p, draft!.original[i]))
       v.sync(ed.doc, ed.ids)
     }
     reset()
+    copying = false
+    lastCopy = undefined
     centered = false
     lock = undefined
     updateConstraint()
@@ -294,17 +307,17 @@ export function gestures(ed: Editor) {
     place(p, position(p).applyQuaternion(d.q).add(d.base))
     return p
   }
-  function create(p: Part, replace = false) {
+  function create(p: Part, redrawFrom?: string) {
     if (p.kind !== 'line' && (!p.d || !p.w)) throw Error('Choose two different corners')
     const { id, ...spec } = p
     reset()
     ed.edit(() => {
-      if (replace && ed.selected.length === 1) Object.assign(ed.selected[0], spec)
-      else {
-        const created = ed.add(spec)
-        const faces = autoFace(ed.doc, created, ed.finish)
-        ed.ids = faces.length ? faces : [created.id]
-      }
+      // Redraw from the original sketch so resizing an inset also updates its parent.
+      if (redrawFrom) ed.history.doc = JSON.parse(redrawFrom)
+
+      const created = ed.add(spec)
+      const faces = autoFace(ed.doc, created, ed.finish)
+      ed.ids = faces.length ? faces : [created.id]
     })
   }
   function sketchPart(d: Draft, points: Point[], closed: boolean) {
@@ -473,11 +486,37 @@ export function gestures(ed: Editor) {
           : round(amount) + (ed.tool === 'Rotate' ? '°' : '×')
     }
     if (commit) {
+      if (ed.tool === 'Push/Pull' && amount) lastPull = amount
+      let placed = false
+      if (ed.tool === 'Move' && copying && targets[0].id === d.original[0].id) {
+        targets.forEach((p, i) => Object.assign(p, d.original[i]))
+        ed.duplicate(1, delta)
+        placed = true
+      }
+      copying = false
+      updateConstraint()
       reset()
       ed.commit(d.before)
+      if (placed)
+        lastCopy = {
+          before: d.before,
+          ids: d.original.map((p) => p.id),
+          delta: delta.clone(),
+          revision: ed.revision,
+        }
     } else v.sync(ed.doc, ed.ids)
   }
   function exact(d: Draft, raw: string, replace = false) {
+    if (ed.tool === 'Offset') {
+      const p = ed.selected[0]
+      if (!p) throw Error('Select a face to offset')
+      let value = lengthInMeters(raw)
+      if (d.offset !== undefined && d.offset < 0 && !/^[+\-]/.test(raw.trim()))
+        value = -Math.abs(value)
+      reset()
+      void applyOffset(ed, p, value)
+      return
+    }
     if (ed.tool === 'Dimension' || ed.tool === 'Measure')
       throw Error('Pick the endpoints in the viewport')
     if (threeClicks()) {
@@ -502,14 +541,17 @@ export function gestures(ed: Editor) {
         notice('Set the arc bulge')
         return
       }
-      create(shape(d, a, 0), replace)
+      create(shape(d, a, 0), replace ? d.before : undefined)
     } else if (ed.tool === 'Polygon') {
       d.sides = b ?? 6
-      create(shape(d, a, 0), replace)
+      create(shape(d, a, 0), replace ? d.before : undefined)
     } else if (ed.tool === 'Rectangle' || ed.tool === 'Circle') {
       if (ed.tool === 'Rectangle' && b === undefined)
         throw Error('Enter width, depth. Example 4m, 2m')
-      create(d.centered ? shape(d, a / 2, (b ?? 0) / 2) : shape(d, a, b ?? 0), replace)
+      create(
+        d.centered ? shape(d, a / 2, (b ?? 0) / 2) : shape(d, a, b ?? 0),
+        replace ? d.before : undefined,
+      )
     } else if (ed.tool === 'Line') {
       if (b === undefined) {
         const axis = lock ?? d.direction
@@ -528,9 +570,37 @@ export function gestures(ed: Editor) {
   }
   ed.applyMeasurement = (raw) => {
     try {
-      if (draft) exact(draft, raw)
+      const repeat = raw.trim().match(/^([x*/])(\d+)$/i)
+      if (ed.tool === 'Move' && lastCopy && repeat && lastCopy.revision === ed.revision) {
+        const count = Number(repeat[2]),
+          copy = lastCopy
+        if (!count || count > 200) throw Error('Use a count between 1 and 200')
+        const delta = copy.delta.clone()
+        if (repeat[1] === '/') delta.divideScalar(count)
+        ed.edit(() => {
+          ed.history.doc = JSON.parse(copy.before)
+          ed.ids = copy.ids
+          ed.duplicate(count, delta)
+        })
+        lastCopy = { ...copy, revision: ed.revision }
+        return
+      }
+      if (ed.nav === 'Look Around' || ed.nav === 'Walk') {
+        const height = lengthInMeters(raw)
+        if (height < 0) throw Error('Use a positive camera height')
+        v.history.push(v.state())
+        const delta = height - ed.eyeHeight
+        v.camera.position.y += delta
+        v.controls.target.y += delta
+        ed.eyeHeight = height
+        v.controls.update()
+        v.render()
+        measure.value = height + ' m'
+      } else if (draft) exact(draft, raw)
+      else if (ed.tool === 'Offset' && ed.selected.length === 1)
+        void applyOffset(ed, ed.selected[0], lengthInMeters(raw))
       else if (last) last(raw)
-      else if (ed.selected.length === 1) {
+      else if (ed.tool === 'Select' && ed.selected.length === 1) {
         const [w, d, h] = raw.split(',').map(lengthInMeters)
         ed.edit(() => {
           const p = ed.selected[0]
@@ -546,6 +616,57 @@ export function gestures(ed: Editor) {
       notice(error)
     }
   }
+  let cachedPart: Part | undefined,
+    cachedRevision = -1,
+    cachedSeams: Seam[] = []
+  function seamAt(e: PointerEvent, p?: Part) {
+    if (!p || e.altKey) return
+    if (cachedRevision !== ed.revision || cachedPart !== p) {
+      cachedSeams = sharedEdges(ed.visible, p)
+      cachedRevision = ed.revision
+      cachedPart = p
+    }
+    const cursor = new T.Vector2(e.offsetX, e.offsetY)
+    let best: Seam | undefined,
+      distance = 8
+    for (const seam of cachedSeams) {
+      const a = v.screen(seam.a),
+        delta = v.screen(seam.b).sub(a)
+      const t = T.MathUtils.clamp(cursor.clone().sub(a).dot(delta) / (delta.lengthSq() || 1), 0, 1)
+      const d = cursor.distanceTo(a.addScaledVector(delta, t))
+      if (d < distance) {
+        best = seam
+        distance = d
+      }
+    }
+    return best
+  }
+  function previewErase(e: PointerEvent) {
+    const id = v.pointer(e)?.object.userData.id
+    const seam = seamAt(
+      e,
+      ed.doc.parts.find((p) => p.id === id),
+    )
+    if (!seam) {
+      lasso.replaceChildren()
+      tag.textContent = ''
+      return
+    }
+    lasso.innerHTML = cachedSeams
+      .filter((s) => s.second === seam.second)
+      .map((s) => {
+        const a = v.screen(s.a),
+          b = v.screen(s.b)
+        return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="#df6b12" stroke-width="4" stroke-linecap="round"/>`
+      })
+      .join('')
+    tag.textContent = 'Merge faces'
+    tag.style.left = Math.min(e.offsetX + 16, v.width - 130) + 'px'
+    tag.style.top = Math.max(5, e.offsetY - 32) + 'px'
+  }
+  c.addEventListener('pointerleave', () => {
+    if (ed.tool === 'Eraser') clear()
+  })
   function start(e: PointerEvent) {
     const hit = v.pointer(e),
       p = ed.doc.parts.find((p) => p.id === hit?.object.userData.id)
@@ -574,7 +695,7 @@ export function gestures(ed: Editor) {
       ed.setTool('Select')
       return
     }
-    if (!drawing() && !p) {
+    if (!drawing() && !p && !(ed.tool === 'Move' && ed.ids.length)) {
       notice('Click a visible object')
       return
     }
@@ -602,6 +723,13 @@ export function gestures(ed: Editor) {
       return
     }
     if (ed.tool === 'Eraser') {
+      const seam = seamAt(e, p)
+      if (seam) {
+        ed.edit(() => {
+          ed.ids = dissolve(ed.doc, [seam.first, seam.second])
+        })
+        return
+      }
       ed.select(p, false, e.altKey)
       ed.edit(() => ed.remove())
       return
@@ -625,6 +753,23 @@ export function gestures(ed: Editor) {
       }
       return
     }
+    if (ed.tool === 'Offset' && hit && p) {
+      if (p.h && Math.abs(normalOf(hit).dot(up.clone().applyQuaternion(orient(p)))) < 0.999)
+        throw Error('Pick the top of a profile')
+      const handle = offsetHandle(p, hit.point)
+      ed.select(p, false, true)
+      draft = {
+        ...handle,
+        normal: handle.plane.normal,
+        q: orient(p),
+        points: [],
+        px: e.offsetX,
+        py: e.offsetY,
+        before: ed.snapshot(),
+        original: [],
+      }
+      return
+    }
     const base = point(hit)
     if (!base) return
     const normal = workNormal(hit)
@@ -636,7 +781,7 @@ export function gestures(ed: Editor) {
         if (!p.h && p.kind !== 'mesh') normal.copy(up).applyQuaternion(orient(p))
         if (p.kind !== 'mesh') resizeFace({ ...p }, normal, 0)
         ed.select(p, false, true)
-      } else if (!ed.ids.includes(p.id)) ed.select(p)
+      } else if (!ed.ids.includes(p.id) && !(ed.tool === 'Move' && ed.ids.length)) ed.select(p)
     }
     let support: number | undefined
     if (ed.tool === 'Push/Pull' && p && !p.h && hit) {
@@ -674,6 +819,60 @@ export function gestures(ed: Editor) {
   function advance(e: PointerEvent, commit: boolean) {
     const d = draft!
     const hit = v.pointer(e)
+    if (ed.tool === 'Offset') {
+      const point = v.ray.ray.intersectPlane(d.plane, new V())
+      if (!point) return
+      const value = ed.grid(point.sub(d.base).dot(d.direction!))
+      const p = ed.selected[0]
+      if (!p) return
+      if (commit) {
+        if (!value) throw Error('Move the pointer away from the starting edge')
+        reset()
+        void applyOffset(ed, p, value)
+        return
+      }
+      if (d.offset === value) return
+      d.offset = value
+      measure.value = value + ' m'
+      const token = ++offsetToken
+      if (preview) {
+        release(preview)
+        preview = undefined
+        v.render()
+      }
+      if (value)
+        void offsetProfile(p, value)
+          .then((specs) => {
+            if (token !== offsetToken || draft !== d) return
+            const lines = new T.Group()
+            for (const spec of specs) {
+              const obj = makeObject({
+                ...p,
+                holes: undefined,
+                faceFinishes: undefined,
+                angle: 0,
+                h: 0,
+                ...spec,
+              })
+              const edges = new T.LineSegments(
+                new T.EdgesGeometry(obj.geometry),
+                new T.LineBasicMaterial({ color: 0xe4660a, depthTest: false, transparent: true }),
+              )
+              edges.position.copy(obj.position)
+              edges.quaternion.copy(obj.quaternion)
+              edges.renderOrder = 11
+              lines.add(edges)
+              release(obj)
+            }
+            preview = lines
+            v.guides.add(lines)
+            v.render()
+          })
+          .catch(() => {
+            if (token === offsetToken) tag.textContent = 'Offset too large'
+          })
+      return
+    }
     if (ed.tool === 'Dimension') {
       v.showAnnotations = true
       if (d.markEnd && v.pending) {
@@ -774,7 +973,7 @@ export function gestures(ed: Editor) {
       else amount = Math.max(0.01, Math.round((1 + dx / 140) * 100) / 100)
       modify(d, amount, delta, commit)
     }
-    if (commit && !draft && ed.tool !== 'Line' && ed.tool !== 'Measure') {
+    if (commit && !draft && !lastCopy && ed.tool !== 'Line' && ed.tool !== 'Measure') {
       const tool = ed.tool
       const ids = ed.ids.join(',')
       last = (raw) => {
@@ -787,8 +986,20 @@ export function gestures(ed: Editor) {
     c.setPointerCapture(e.pointerId)
     down = e
     last = undefined
+    lastCopy = undefined
     try {
       if (draft) {
+        if (
+          ed.tool === 'Push/Pull' &&
+          lastPull &&
+          previousStart &&
+          e.timeStamp - previousStart.timeStamp < 450 &&
+          Math.hypot(e.clientX - previousStart.clientX, e.clientY - previousStart.clientY) < 4
+        ) {
+          modify(draft, lastPull, new V(), true)
+          previousStart = undefined
+          return
+        }
         advance(e, true)
         down = undefined
         return
@@ -797,6 +1008,7 @@ export function gestures(ed: Editor) {
         stroke = [[e.offsetX, e.offsetY]]
         return
       }
+      previousStart = e
       if (ed.tool !== 'Select') start(e)
     } catch (err) {
       ed.cancel()
@@ -814,10 +1026,12 @@ export function gestures(ed: Editor) {
       } else if (down && ed.tool === 'Lasso') {
         if (stroke.length < 2000) stroke.push([e.offsetX, e.offsetY])
         lasso.innerHTML = `<polygon stroke="#b65a08" stroke-dasharray="5 3" fill="#ffb94833" points="${stroke.map((p) => p.join(',')).join(' ')}"/>`
-      } else if (drawing()) point(v.pointer(e))
+      } else if (ed.tool === 'Eraser') previewErase(e)
+      else if (drawing()) point(v.pointer(e))
       else if (down && ed.tool === 'Select') {
         const x = down.offsetX,
           y = down.offsetY
+        marquee.classList.toggle('crossing', e.offsetX < down.offsetX)
         Object.assign(marquee.style, {
           display: 'block',
           left: Math.min(x, e.offsetX) + 'px',
@@ -843,13 +1057,13 @@ export function gestures(ed: Editor) {
             new T.Vector2(down.offsetX, down.offsetY),
             new T.Vector2(e.offsetX, e.offsetY),
           ])
-          const ids = e.shiftKey ? [...ed.ids] : []
+          const ids: number[] = []
           for (const [id, o] of v.objects) {
             const center = v.screen(new T.Box3().setFromObject(o).getCenter(new V()))
             if (
               ed.tool === 'Lasso'
                 ? contains(stroke, center.x, center.y)
-                : bounds.containsPoint(center)
+                : windowPick(o, v.camera, v.width, v.height, bounds, e.offsetX < down.offsetX)
             )
               ids.push(id)
           }
@@ -864,7 +1078,14 @@ export function gestures(ed: Editor) {
             for (const p of ed.visible) {
               if (groups.has(pathOf(p)[ed.scope.length])) picked.add(p.id)
             }
-          ed.ids = [...picked]
+          if (e.ctrlKey || e.metaKey || e.shiftKey) {
+            const existing = new Set(ed.ids)
+            for (const id of picked) {
+              if (e.shiftKey && (e.ctrlKey || e.metaKey || existing.has(id))) existing.delete(id)
+              else existing.add(id)
+            }
+            ed.ids = [...existing]
+          } else ed.ids = [...picked]
           ed.update()
         } else if (ed.tool === 'Select') start(e)
         clear()
@@ -876,6 +1097,7 @@ export function gestures(ed: Editor) {
     down = undefined
   })
   c.addEventListener('dblclick', (e) => {
+    if (!ed.nav && ed.tool === 'Orbit') v.centerAt(e)
     if (!ed.nav && ed.tool === 'Select' && e.button === 0 && ed.editableGroup !== undefined)
       ed.enterGroup()
   })
@@ -889,6 +1111,10 @@ export function gestures(ed: Editor) {
     )
       return
     if (e.altKey) return
+    if (e.key === 'Control' && ed.tool === 'Move') {
+      copying = !copying
+      updateConstraint()
+    }
     if (e.key === 'Control' && ed.tool === 'Rectangle') {
       centered = !centered
       if (draft) draft.centered = centered

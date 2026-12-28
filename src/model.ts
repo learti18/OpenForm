@@ -22,6 +22,7 @@ export type Part = {
   finish: string
   faceFinishes?: Record<number, string>
   points?: Point[]
+  holes?: Point[][]
 }
 type SavedView = {
   name: string
@@ -31,6 +32,7 @@ type SavedView = {
   perspective: boolean
   fov?: number
   twoPoint?: boolean
+  shift?: number
   hidden: string[]
 }
 export type Anchor = { part?: number; xyz: [number, number, number] }
@@ -200,6 +202,7 @@ export function parseProject(raw: string): Project {
         typeof v.perspective !== 'boolean' ||
         (v.fov !== undefined && (!num(v.fov) || v.fov < 5 || v.fov > 120)) ||
         (v.twoPoint !== undefined && typeof v.twoPoint !== 'boolean') ||
+        (v.shift !== undefined && (!num(v.shift) || Math.abs(v.shift) > 1 || !v.twoPoint)) ||
         !Array.isArray(v.hidden) ||
         !v.hidden.every(label)
       )
@@ -270,6 +273,22 @@ export function parseProject(raw: string): Project {
         !p.triangles.every((n: number) => num(n) && Math.abs(n) <= 1.001))
     )
       fail()
+    if (p.holes !== undefined) {
+      if (p.kind !== 'path' || !Array.isArray(p.holes) || p.holes.length > 256) fail()
+      for (const loop of p.holes) {
+        if (
+          !Array.isArray(loop) ||
+          loop.length < 3 ||
+          loop.length > 1000 ||
+          !loop.every(
+            (a: number[]) =>
+              Array.isArray(a) && a.length === 2 && a.every((n) => num(n) && Math.abs(n) <= 1),
+          )
+        )
+          fail()
+        vertices += loop.length
+      }
+    }
     if (p.kind === 'line' || p.kind === 'path') {
       if (
         !Array.isArray(p.points) ||

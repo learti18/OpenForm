@@ -2,7 +2,7 @@ import { Photo } from './photo'
 import { terrain } from './terrain'
 import { lettering } from './lettering'
 import { flip } from './sketch'
-import { offsetProfile } from './solids'
+import { applyOffset } from './offset'
 import { navigation, type NavigationTool } from './navigation'
 import { membership, pathOf, regroup, commonScope } from './groups'
 import { desktop, native, openNativeFile, type Inspection } from './native'
@@ -10,7 +10,7 @@ import { dxfParts, type DxfDrawing } from './dxf'
 import { geometry, worldGeometry } from './geometry'
 import './style.css'
 import { alongPath } from './sweep'
-import { stitch } from './topology'
+import { stitch, dissolve } from './topology'
 import license from '../LICENSE?raw'
 import notices from '../THIRD_PARTY_NOTICES.txt?raw'
 import { sectionLines, sectionSvg, partsList } from './drawings'
@@ -189,6 +189,7 @@ const menus: Record<string, MenuItem[]> = {
     ['redo', 'Redo', 'Redo2', 'Ctrl Y'],
     ['all', 'Select all', 'SquareDashed', 'Ctrl A'],
     ['copy', 'Duplicate', 'Copy', 'Ctrl D'],
+    ['component', 'Make Component…', 'Component', 'G'],
     ['linked', 'Create linked copy', 'Component'],
     ['unique', 'Make unique', 'Square'],
     ['array', 'Linear array…', 'Layers'],
@@ -211,8 +212,9 @@ const menus: Record<string, MenuItem[]> = {
     toolItem(12, 'Pan', 'Hand'),
     toolItem(13, 'Zoom', 'ZoomIn'),
     ['lens', 'Field of View…', 'Camera'],
-    ['nav:Zoom Window', 'Zoom Window', 'Scan', 'Shift Z'],
-    ['fit', 'Zoom Extents', 'Maximize', 'F'],
+    ['shiftLens', 'Vertical Lens Shift…', 'Settings2'],
+    ['nav:Zoom Window', 'Zoom Window', 'Scan', 'Shift W'],
+    ['fit', 'Zoom Extents', 'Maximize', 'Shift Z'],
     ['focus', 'Fit Selection', 'Focus'],
     ['nav:Align View', 'Align View to Face', 'Frame'],
     ['position', 'Position Camera…', 'Camera'],
@@ -235,13 +237,20 @@ const menus: Record<string, MenuItem[]> = {
     ['box', 'Box by dimensions…', 'Box'],
     ['cylinder', 'Cylinder by dimensions…', 'Circle'],
     ['faces', 'Create faces from edges', 'SquareDashed'],
+    ['mergeFaces', 'Merge adjacent faces', 'Blend'],
+  ],
+  Toolbars: [
+    ['largeTools', 'Large Tool Set', 'Grid3X3'],
+    ['labels', 'Labeled tools', 'Pencil'],
   ],
   View: [
+    ['Toolbars', 'Toolbars…', 'ChevronRight'],
+    ['BackEdges', 'Back Edges', 'Box', 'K'],
     ['Grid', 'Grid', 'Grid3X3'],
     ['Axes', 'Axes', 'Axis3D'],
     ['Edges', 'Edges', 'Box'],
     ['Shadows', 'Shadows', 'Sun'],
-    ['fit', 'Zoom extents', 'Maximize', 'F'],
+    ['fit', 'Zoom extents', 'Maximize', 'Shift Z'],
     ['focus', 'Fit selection', 'Scan'],
     ['Projection', 'Camera views…', 'Box'],
     ['Style', 'Display style…', 'Settings2'],
@@ -276,7 +285,8 @@ const menus: Record<string, MenuItem[]> = {
     toolItem(7, 'Scale', 'Scaling'),
     ['flip', 'Flip…', 'FlipHorizontal'],
     toolItem(4, 'Push/Pull', 'Push'),
-    ['offset', 'Offset…', 'Proportions', 'Shift F'],
+    toolItem(28, 'Offset', 'Proportions'),
+    ['offset', 'Offset by distance…', 'Proportions'],
     ['follow', 'Follow Me · Follow path', 'Spline'],
     ['walls', 'Offset walls…', 'Square'],
     toolItem(10, 'Tape Measure', 'Ruler'),
@@ -351,7 +361,7 @@ function menu(name: string, origin: DOMRect) {
   popup.innerHTML = entries
     .map(
       ([cmd, label, svg, key]) =>
-        `<button data-action="${cmd}">${icon(cmd === v.projection ? 'Check' : svg || '', 16)}${label}<kbd>${key || ''}</kbd></button>`,
+        `<button data-action="${cmd}">${icon(cmd === v.projection || cmd === (ed.largeTools ? 'largeTools' : 'labels') || (cmd === 'BackEdges' && v.backEdges) ? 'Check' : svg || '', 16)}${label}<kbd>${key || ''}</kbd></button>`,
     )
     .join('')
   popup.hidden = false
@@ -384,6 +394,37 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
     return
   }
   switch (op) {
+    case 'largeTools':
+    case 'labels':
+      ed.largeTools = op === 'largeTools'
+      try {
+        localStorage.setItem('openform.toolbar', op)
+      } catch {
+        notice('Toolbar preference applies to this session')
+      }
+      ed.refresh()
+      return
+    case 'BackEdges':
+      v.backEdges = !v.backEdges
+      if (v.backEdges) v.edges = true
+      break
+    case 'component':
+      if (!selected.length) {
+        notice('Select geometry first')
+        return
+      }
+      promptFor(
+        'Make Component · name',
+        selected.length === 1 ? selected[0].name : 'Component',
+        (name) => {
+          ed.edit(() => {
+            if (selected.length > 1) regroup(ed.doc, selected, ed.scope, false)
+            ed.makeComponent()
+            for (const p of ed.selected) p.name = name
+          })
+        },
+      )
+      return
     case 'commands':
       showCommands()
       return
@@ -520,24 +561,7 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
       }
       const base = selected[0]
       promptFor('Offset distance · negative for inset', '-100 mm', (raw) => {
-        const value = lengthInMeters(raw)
-        const snap = ed.snapshot()
-        void offsetProfile(base, value)
-          .then((specs) => {
-            if (ed.snapshot() !== snap) throw Error('Model changed during offset')
-            ed.edit(() => {
-              ed.ids = specs.map(
-                (s) =>
-                  addPart(ed.doc, {
-                    ...s,
-                    ...membership(pathOf(base)),
-                    layer: base.layer,
-                    finish: ed.finish,
-                  }).id,
-              )
-            })
-          })
-          .catch(notice)
+        void applyOffset(ed, base, lengthInMeters(raw))
       })
       return
     }
@@ -550,6 +574,11 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
         const spec = alongPath(profile, path)
         ed.remove()
         ed.ids = [addPart(ed.doc, { ...spec, ...membership(commonScope([profile, path])) }).id]
+      })
+      return
+    case 'mergeFaces':
+      ed.edit(() => {
+        ed.ids = dissolve(ed.doc, ed.selected)
       })
       return
     case 'faces':
@@ -859,6 +888,16 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
         ed.setNavigation('Position Camera')
       })
       return
+    case 'shiftLens':
+      promptFor('Two-point lens shift · percent', Math.round(v.shift * 1000) / 10 + '%', (s) => {
+        const value = Number(s.replace(/%$/, '')) / 100
+        if (!Number.isFinite(value) || Math.abs(value) > 1) throw Error('Enter −100% to 100%')
+        ed.setTool('Select')
+        v.history.push(v.state())
+        v.shiftLens(value)
+        ed.refresh()
+      })
+      return
     case 'lens':
       promptFor('Vertical field of view', v.fov + '°', (s) => {
         const angle = Number(s.replace(/°$/, ''))
@@ -900,8 +939,8 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
     case 'Perspective':
     case 'TwoPoint':
       v.history.push(v.state())
-      v.project(op)
-      if (op === 'TwoPoint') v.frameView()
+      if (op === 'TwoPoint') v.level()
+      else v.project(op)
       break
     case 'panel':
       content.classList.toggle('closed')
@@ -1102,7 +1141,7 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
     case 'help':
       ask(
         'Getting started',
-        '<p>Choose File → New model for a blank workspace. Press R, click a corner, then type 4, 3 and press Enter. Press P, click the face and enter 2.5 to extrude it.</p><p>Middle-drag to orbit, right-drag to pan and scroll to zoom. Press F to fit. Use Shift-click for multiple objects and Alt-click for one group member.</p><p>For openings, select the wall, then Shift-click an overlapping cutter. Choose Tools → Solid tools → Subtract from first.</p><p>Save project writes an editable file. Keep a separate copy of important models.</p>',
+        '<p>Choose File → New model for a blank workspace. Press R, click a corner, then type 4, 3 and press Enter. Press P, click the face and enter 2.5 to extrude it.</p><p>Middle-drag to orbit, Shift+middle-drag to pan and scroll to zoom. Press Shift+Z to fit. F offsets a face. Use Shift-click for multiple objects and Alt-click for one group member.</p><p>For openings, select the wall, then Shift-click an overlapping cutter. Choose Tools → Solid tools → Subtract from first.</p><p>Save project writes an editable file. Keep a separate copy of important models.</p>',
         'Got it',
         () => {},
         true,
@@ -1112,7 +1151,7 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
       ask(
         'Keyboard shortcuts',
         tools.map((t, j) => `<div class="shortcut">${t}<b>${keys[j]}</b></div>`).join('') +
-          '<p>F fits the model. Escape cancels a gesture. Delete removes selection. Ctrl+Z undoes the last edit.</p>',
+          '<p>Shift+Z fits the model. Shift+W zooms to a window. G makes a component. K toggles back edges. Shift+S opens search. Escape cancels a gesture. Delete removes selection. Ctrl+Z undoes the last edit.</p>',
         'Close',
         () => {},
         true,
@@ -1136,10 +1175,17 @@ document.addEventListener('pointerdown', (e) => {
   if (!popup.contains(e.target as Node)) popup.hidden = true
 })
 document.addEventListener('click', (e) => {
-  const element = (e.target as HTMLElement).closest<HTMLElement>('[data-action],[data-view]')
+  const element = (e.target as HTMLElement).closest<HTMLElement>(
+    '[data-action],[data-view],[data-pick]',
+  )
   const origin = element?.getBoundingClientRect()
   popup.hidden = true
-  if (element) command(element.dataset.action ?? 'view:' + element.dataset.view, e, origin)
+  if (element)
+    command(
+      element.dataset.pick ?? element.dataset.action ?? 'view:' + element.dataset.view,
+      e,
+      origin,
+    )
 })
 $('side').addEventListener('change', (e) => {
   const input = e.target as HTMLInputElement
@@ -1226,7 +1272,7 @@ window.addEventListener('keydown', (e) => {
     (e.shiftKey && key === 'Z' && !e.ctrlKey && !e.metaKey)
   ) {
     e.preventDefault()
-    command(key === 'Z' ? 'nav:Zoom Window' : e.key === 'ArrowLeft' ? 'previous' : 'next')
+    command(key === 'Z' ? 'fit' : e.key === 'ArrowLeft' ? 'previous' : 'next')
     return
   }
   if (e.ctrlKey || e.metaKey) {
@@ -1281,15 +1327,30 @@ window.addEventListener('keydown', (e) => {
     ed.setTool('Lasso')
     return
   }
-  if (key === 'F') {
-    command(e.shiftKey ? 'offset' : 'fit')
+  if (e.shiftKey) {
+    const actions: Record<string, string> = {
+      W: 'nav:Zoom Window',
+      S: 'commands',
+      G: 'tool:15',
+      K: 'tool:21',
+      F: 'offset',
+    }
+    if (actions[key]) {
+      e.preventDefault()
+      command(actions[key])
+      return
+    }
+  }
+  if (key === 'G' || key === 'K') {
+    e.preventDefault()
+    command(key === 'G' ? 'component' : 'BackEdges')
     return
   }
   if (key === '?') {
     command('shortcuts')
     return
   }
-  if (/^[.0-9+-]$/.test(key)) {
+  if (/^[.0-9+-]$/.test(key) || (ed.tool === 'Move' && ['X', '*', '/'].includes(key))) {
     measure.focus()
     measure.select()
     return

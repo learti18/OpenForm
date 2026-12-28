@@ -21,8 +21,19 @@ function section(p: Part): Point[] {
 export function alongPath(profile: Part, path: Part): Partial<Part> {
   if (path.kind !== 'line' || !path.points || path.points.length < 2)
     throw Error('Select a profile and an open path')
-  const points = section(profile)
-  if (signedArea(points) < 0) points.reverse()
+  const loops = [
+    section(profile),
+    ...(profile.holes ?? []).map((ring) =>
+      ring.map(([x, z]): Point => [x * profile.w, z * profile.d]),
+    ),
+  ]
+  const next: number[] = []
+  loops.forEach((loop, i) => {
+    if (signedArea(loop) < 0 === (i === 0)) loop.reverse()
+    const start = next.length
+    loop.forEach((_, j) => next.push(start + ((j + 1) % loop.length)))
+  })
+  const points = loops.flat()
   if (points.length * path.points.length > 145000)
     throw Error('Use a shorter path or a simpler section')
   const q = orient(path),
@@ -65,18 +76,17 @@ export function alongPath(profile: Part, path: Part): Partial<Part> {
           .dot(directions[k - 1]) <= 0
       )
         throw Error('Profile is too wide for the path bend')
-      const j = (i + 1) % points.length
+      const j = next[i]
       tri(a[i], a[j], b[j])
       tri(a[i], b[j], b[i])
     }
   }
   const first = crossSections[0],
     last = crossSections.at(-1)!
-  const caps = T.ShapeUtils.triangulateShape(
-    points.map(([x, y]) => new T.Vector2(x, y)),
-    [],
-  )
-  if (caps.length !== points.length - 2) throw Error('The section must be a simple closed polygon')
+  const [outer, ...holes] = loops.map((loop) => loop.map(([x, y]) => new T.Vector2(x, y)))
+  const caps = T.ShapeUtils.triangulateShape(outer, holes)
+  if (caps.length !== points.length - 2 + 2 * holes.length)
+    throw Error('The section must be a simple closed polygon')
   for (const [i, j, k] of caps) {
     tri(first[k], first[j], first[i])
     tri(last[i], last[j], last[k])

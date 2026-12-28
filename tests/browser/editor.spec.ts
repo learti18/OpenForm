@@ -146,3 +146,48 @@ test('local photo matching accepts two perpendicular vanishing directions', asyn
   await page.locator('[data-action="clearPhoto"]').click()
   await expect(page.locator('#photo')).toBeHidden()
 })
+
+test('two-point lens shift keeps the eye level and survives view history and file recall', async ({
+  page,
+}) => {
+  await page.goto(pathToFileURL(resolve('dist/index.html')).href)
+  const click = async (s: string) =>
+    page
+      .locator('[data-action="' + s + '"]')
+      .first()
+      .click()
+  const save = async () => {
+    await click('View')
+    await click('Scenes')
+    await click('saveView')
+    await page.locator('dialog .primary').click()
+    return page.evaluate(() => JSON.parse(localStorage.getItem('openform.v1.model')!).views.at(-1))
+  }
+  await click('Camera')
+  await click('TwoPoint')
+  const start = await save()
+  await click('Camera')
+  await click('shiftLens')
+  await page.locator('dialog input').fill('-6%')
+  await page.locator('dialog .primary').click()
+  const shifted = await save()
+  expect(shifted.eye).toEqual(start.eye)
+  expect(shifted.target).toEqual(start.target)
+  expect(shifted.eye[1]).toBeCloseTo(shifted.target[1], 6)
+  expect(shifted.shift).toBe(-0.06)
+  await page.mouse.move(20, 22)
+  await expect(page.locator('#lensShift')).toHaveValue('-6')
+  await page.screenshot({ path: 'docs/two-point.png' })
+  await page.locator('#lensShift').focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(page.locator('#lensShift')).toHaveValue('-5.9')
+  await page.keyboard.press('Alt+ArrowLeft')
+  await expect(page.locator('#lensShift')).toHaveValue('-6')
+  await page.reload()
+  await click('View')
+  await click('Scenes')
+  await click('recall:1')
+  await expect(page.locator('#lensShift')).toHaveValue('-6')
+  await page.keyboard.press('Shift+z')
+  await expect(page.locator('#lensShift')).toHaveValue('0')
+})

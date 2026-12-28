@@ -26,6 +26,8 @@ export function geometry(p: Part): T.BufferGeometry {
     )
   if (p.kind === 'path') {
     const shape = new T.Shape(p.points!.map(([x, z]) => new T.Vector2(x * w, -z * d)))
+    for (const ring of p.holes ?? [])
+      shape.holes.push(new T.Path(ring.map(([x, z]) => new T.Vector2(x * w, -z * d))))
     const g = h
       ? new T.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false })
       : new T.ShapeGeometry(shape)
