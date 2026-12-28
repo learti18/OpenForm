@@ -1,3 +1,12 @@
+import { guideAt, offsetDirection } from './guides'
+import {
+  axisDistance,
+  inferDirection,
+  pickFeature,
+  type Segment,
+  type Snap,
+  type Alignment,
+} from './inference'
 import { offsetHandle, applyOffset } from './offset'
 import { offsetProfile } from './solids'
 import { windowPick } from './windowPick'
@@ -33,6 +42,7 @@ export function gestures(ed: Editor) {
     markEnd?: T.Vector3
     chord?: Point
     sides?: number
+    tapeEdge?: Segment
     offset?: number
     centered?: boolean
     startNormal?: T.Vector3
@@ -53,6 +63,105 @@ export function gestures(ed: Editor) {
   let lastCopy: { before: string; ids: number[]; delta: T.Vector3; revision: number } | undefined
   let copying = false,
     offsetToken = 0
+
+  let snap: Snap | undefined, reference: Segment | undefined, fromPoint: T.Vector3 | undefined
+  let inferenceMode = 0,
+    held: Alignment | undefined,
+    current: Alignment | undefined
+  const tracking = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  tracking.id = 'tracking'
+  v.host.append(tracking)
+  const localAxes = () =>
+    [new V(1, 0, 0), new V(0, 0, 1), up.clone()].map((a) => a.applyQuaternion(v.axes.quaternion))
+  function segmentStart(d: Draft, index = d.points.length - 1) {
+    const [x, z] = d.points[index]
+    return new V(x, 0, z).applyQuaternion(d.q).add(d.base)
+  }
+  function trace(a: T.Vector3, b: T.Vector3, dashed = false, color = '#ad3286') {
+    const from = v.screen(a),
+      to = v.screen(b)
+    return `<line x1="${from.x}" y1="${from.y}" x2="${to.x}" y2="${to.y}" stroke="${color}" stroke-dasharray="${dashed ? '5 4' : 'none'}"/>`
+  }
+  function* objects(): Generator<[Part, T.BufferGeometry]> {
+    const excluded = ed.tool === 'Move' && draft ? new Set(ed.ids) : undefined
+    for (const part of ed.doc.parts) {
+      if (excluded?.has(part.id)) continue
+      const obj = v.objects.get(part.id)
+      if (obj) yield [part, obj.geometry]
+    }
+  }
+  function feature(hit: Hit, plane?: T.Plane, guidesOnly = false) {
+    if (ed.tool === 'Move' && draft && ed.ids.includes(hit?.object.userData.id)) hit = undefined
+    const start = draft && ed.tool === 'Line' ? segmentStart(draft) : undefined
+    const surface =
+      !plane && hit?.face
+        ? new T.Plane().setFromNormalAndCoplanarPoint(normalOf(hit), hit.point)
+        : undefined
+    return pickFeature(
+      {
+        camera: v.camera,
+        ray: v.ray.ray,
+        width: v.width,
+        height: v.height,
+        plane: plane ?? surface,
+        clip: v.section,
+        hit: hit?.point,
+        start,
+        origin: v.axes.position,
+        guides: v.showGuides ? ed.doc.guides : undefined,
+        guidesOnly,
+      },
+      objects(),
+    )
+  }
+  function align(d: Draft, end: T.Vector3, e: PointerEvent) {
+    const start = segmentStart(d)
+    const raw = v.ray.ray.intersectPlane(d.plane, new V()) ?? end.clone()
+    const refs: Segment[] = []
+    if (reference) refs.push(reference)
+    if (d.points.length > 1) refs.push({ a: segmentStart(d, d.points.length - 2), b: start })
+    const axes = localAxes()
+    const enabled = ed.snapping && inferenceMode !== 1
+    const inferred =
+      enabled && !snap
+        ? inferDirection(start, raw, d.normal, inferenceMode === 0 ? axes : [], refs, (p) =>
+            v.screen(p),
+          )
+        : undefined
+    if (!e.shiftKey && held?.kind === 'Through point') held = undefined
+    const constraint = held ?? inferred
+    current = constraint
+    if (constraint) {
+      const { direction, kind, reference: ref } = constraint
+      const amount = (snap?.point ?? raw).clone().sub(start).dot(direction)
+      end.copy(start).addScaledVector(direction, snap ? amount : ed.grid(amount))
+      const color =
+        kind === 'X axis'
+          ? '#ca492a'
+          : kind === 'Y axis'
+            ? '#13804d'
+            : kind === 'Z axis'
+              ? '#ad7313'
+              : '#b1378b'
+      tracking.innerHTML = (ref ? trace(ref.a, ref.b, true) : '') + trace(start, end, false, color)
+      indicate(end, kind)
+    } else if (
+      enabled &&
+      !snap &&
+      inferenceMode === 0 &&
+      fromPoint &&
+      Math.abs(d.plane.distanceToPoint(fromPoint)) < 1e-5
+    ) {
+      const extension = inferDirection(fromPoint, raw, d.normal, axes, [], (p) => v.screen(p))
+      if (extension) {
+        const axis = extension.direction
+        end.copy(fromPoint).addScaledVector(axis, ed.grid(raw.clone().sub(fromPoint).dot(axis)))
+        tracking.innerHTML = trace(fromPoint, end, true)
+        indicate(end, 'From point')
+      }
+    }
+  }
+
   let centered = false
   let lock: T.Vector3 | undefined
   const axisName = (axis: T.Vector3) =>
@@ -69,6 +178,13 @@ export function gestures(ed: Editor) {
     indicator.textContent = [
       centered ? 'From center' : '',
       copying ? 'Copy' : '',
+      held
+        ? 'Locked'
+        : inferenceMode === 1
+          ? 'Linear inference off'
+          : inferenceMode === 2
+            ? 'Parallel / perpendicular only'
+            : '',
       lock ? axisName(lock) + (plane ? ' normal' : ' axis') : '',
     ]
       .filter(Boolean)
@@ -106,6 +222,8 @@ export function gestures(ed: Editor) {
   let preview: T.Object3D | undefined, last: ((raw: string) => void) | undefined
   function clear() {
     offsetToken++
+    tracking.replaceChildren()
+    v.pendingGuide = undefined
     v.pending = undefined
     marker.hidden = true
     if (preview) release(preview)
@@ -118,6 +236,10 @@ export function gestures(ed: Editor) {
   }
   function reset() {
     clear()
+    held = current = undefined
+    reference = snap = fromPoint = undefined
+    inferenceMode = 0
+    updateConstraint()
     draft = undefined
     down = undefined
   }
@@ -146,9 +268,16 @@ export function gestures(ed: Editor) {
     marker.style.left = xy.x + 'px'
     marker.style.top = xy.y + 'px'
   }
-  c.addEventListener('pointerleave', () => (marker.hidden = true))
+  c.addEventListener('pointerleave', () => {
+    marker.hidden = true
+    tracking.replaceChildren()
+  })
   function workNormal(hit: Hit) {
-    if (hit) return normalOf(hit)
+    if (hit?.face) return normalOf(hit)
+    if (snap?.part && drawing()) {
+      const axis = up.clone().applyQuaternion(orient(snap.part))
+      if (Math.abs(axis.dot(v.ray.ray.direction)) > 1e-5) return axis
+    }
     const dir = v.camera.getWorldDirection(new V())
     if (Math.abs(dir.y) > 0.0001) return up.clone()
     return Math.abs(dir.x) > Math.abs(dir.z)
@@ -172,6 +301,9 @@ export function gestures(ed: Editor) {
       '3-Point Arc',
     ].includes(ed.tool)
   function point(hit: Hit, plane?: T.Plane) {
+    snap = undefined
+    tracking.replaceChildren()
+    marker.hidden = true
     const p = plane
       ? v.ray.ray.intersectPlane(plane, new V())
       : (hit?.point.clone() ??
@@ -179,8 +311,8 @@ export function gestures(ed: Editor) {
           new T.Plane().setFromNormalAndCoplanarPoint(workNormal(hit), v.axes.position),
           new V(),
         ))
-    if (!p) return
     if (
+      p &&
       plane &&
       draft &&
       ed.tool === 'Line' &&
@@ -190,49 +322,17 @@ export function gestures(ed: Editor) {
       indicate(draft.base, 'Close')
       return draft.base
     }
-    // Endpoints take precedence over the grid inside an eight-pixel radius.
-    if (ed.spacing && hit && (hit.object instanceof T.Mesh || hit.object instanceof T.Line)) {
-      const attr = hit.object.geometry.attributes.position
-      let closest = 8,
-        vertex: T.Vector3 | undefined
-      const pixel = v.screen(p)
-      for (let i = 0; i < attr.count && i < 12000; i++) {
-        const a = new V().fromBufferAttribute(attr, i).applyMatrix4(hit.object.matrixWorld)
-        if (plane && Math.abs(plane.distanceToPoint(a)) > 0.0001) continue
-        if (!plane && Math.abs(a.clone().sub(p).dot(normalOf(hit))) > 0.0001) continue
-        const d = v.screen(a).distanceTo(pixel)
-        if (d < closest) {
-          closest = d
-          vertex = a
-        }
-      }
-      if (vertex) {
-        if (drawing()) indicate(vertex, 'Endpoint')
-        return vertex
-      }
-      if (hit.object instanceof T.Mesh && hit.face) {
-        const face = hit.face
-        const [a, b, c] = [face.a, face.b, face.c].map((i) =>
-          new V().fromBufferAttribute(attr, i).applyMatrix4(hit.object.matrixWorld),
-        )
-        const edges = [
-          [a, b],
-          [b, c],
-          [c, a],
-        ]
-        // Skip a rectangular face's triangulation diagonal.
-        const longest = Math.max(...edges.map(([a, b]) => a.distanceTo(b)))
-        for (const [a, b] of edges) {
-          if (a.distanceTo(b) === longest) continue
-          const mid = a.clone().lerp(b, 0.5)
-          if (plane && Math.abs(plane.distanceToPoint(mid)) > 0.0001) continue
-          if (v.screen(mid).distanceTo(pixel) < 7) {
-            if (drawing()) indicate(mid, 'Midpoint')
-            return mid
-          }
-        }
+    if (ed.snapping && (drawing() || ed.tool === 'Move') && ed.tool !== 'Freehand') {
+      snap = feature(hit, plane)
+      if (snap) {
+        if (snap.edge && !snap.edge.round) reference = snap.edge
+        if (['Endpoint', 'Midpoint', 'Center', 'Guide point', 'Intersection'].includes(snap.kind))
+          fromPoint = snap.point
+        indicate(snap.point, snap.kind)
+        return snap.point.clone()
       }
     }
+    if (!p) return
     const local = p.clone().sub(v.axes.position).applyQuaternion(v.axes.quaternion.clone().invert())
     const snapped = new V(ed.grid(local.x), ed.grid(local.y), ed.grid(local.z))
       .applyQuaternion(v.axes.quaternion)
@@ -374,24 +474,54 @@ export function gestures(ed: Editor) {
     if (commit) create(part)
     else show(part)
   }
-  function draw(d: Draft, end: T.Vector3, commit: boolean) {
-    if (ed.tool === 'Measure') {
-      const length = d.base.distanceTo(end)
-      measure.value = round(length) + ' m'
-      if (preview) release(preview)
-      preview = new T.Line(
-        new T.BufferGeometry().setFromPoints([d.base, end]),
-        new T.LineBasicMaterial({ color: 0xde720b, depthTest: false }),
-      )
-      v.guides.add(preview)
-      v.render()
-      if (commit) {
-        notice('Distance  ' + measure.value)
-        reset()
-        v.render()
-      }
+  function measureTo(d: Draft, end: T.Vector3, commit: boolean, exact?: number) {
+    const line = ed.tapeMode === 0 ? d.tapeEdge : undefined
+    const normal = line && offsetDirection(line, d.normal)
+    if (normal) {
+      const offset = end.clone().sub(d.base).dot(normal)
+      end = d.base.clone().addScaledVector(normal, offset)
+    }
+    const delta = end.clone().sub(d.base)
+    if (delta.lengthSq() > 1e-12) d.direction = delta.normalize()
+    if (exact !== undefined) {
+      const direction = d.direction ?? normal
+      if (!direction) throw Error('Move the pointer toward the guide before typing a distance')
+      d.direction = direction.clone()
+      end = d.base.clone().addScaledVector(direction, exact)
+    }
+    const length = d.base.distanceTo(end)
+    measure.value = round(length) + ' m'
+    const guide = guideAt(end, normal && line ? line.b.clone().sub(line.a) : undefined)
+    if (preview) release(preview)
+    preview = new T.Line(
+      new T.BufferGeometry().setFromPoints([d.base, end]),
+      new T.LineBasicMaterial({ color: 0xde720b, depthTest: false }),
+    )
+    v.guides.add(preview)
+    v.pendingGuide = ed.tapeMode === 2 ? undefined : guide
+    if (normal) indicate(end, 'Perpendicular')
+    v.render()
+    if (!commit || length < 1e-6) return
+    reset()
+    if (ed.tapeMode === 2) {
+      notice('Distance  ' + measure.value)
       return
     }
+    v.showGuides = true
+    ed.edit(() => {
+      ;(ed.doc.guides ??= []).push(guide)
+    })
+    const revision = ed.revision
+    last = (raw) => {
+      if (ed.revision !== revision || ed.tool !== 'Measure') return
+      const target = d.base.clone().addScaledVector(d.direction!, lengthInMeters(raw))
+      ed.edit(() => {
+        guide.point = target.toArray()
+      })
+    }
+  }
+  function draw(d: Draft, end: T.Vector3, commit: boolean) {
+    if (ed.tool === 'Measure') return measureTo(d, end, commit)
     const a = end.clone().sub(d.base).applyQuaternion(d.q.clone().invert())
     const x = round(a.x),
       z = round(a.z)
@@ -449,6 +579,10 @@ export function gestures(ed: Editor) {
         return
       }
       d.points.push([x, z])
+      d.direction = undefined
+      held = current = undefined
+      reference = fromPoint = undefined
+      updateConstraint()
       show(p)
       return
     }
@@ -517,6 +651,11 @@ export function gestures(ed: Editor) {
       void applyOffset(ed, p, value)
       return
     }
+    if (ed.tool === 'Measure' && ed.tapeMode !== 2) {
+      const end = d.direction ? d.base.clone().add(d.direction) : d.base
+      measureTo(d, end, true, lengthInMeters(raw))
+      return
+    }
     if (ed.tool === 'Dimension' || ed.tool === 'Measure')
       throw Error('Pick the endpoints in the viewport')
     if (threeClicks()) {
@@ -563,7 +702,9 @@ export function gestures(ed: Editor) {
       modify(
         d,
         0,
-        lock && b === undefined ? lock.clone().multiplyScalar(a) : new V(a, h ?? 0, b ?? 0),
+        (lock || d.direction) && b === undefined
+          ? (lock ?? d.direction!).clone().multiplyScalar(a)
+          : new V(a, h ?? 0, b ?? 0),
         true,
       )
     else if (d.original.length) modify(d, a, new V(), true)
@@ -642,7 +783,16 @@ export function gestures(ed: Editor) {
     return best
   }
   function previewErase(e: PointerEvent) {
-    const id = v.pointer(e)?.object.userData.id
+    const hit = v.pointer(e)
+    const id = hit?.object.userData.id
+    const guide = feature(hit, undefined, true)
+    if (guide?.guide !== undefined && !e.altKey) {
+      lasso.replaceChildren()
+      indicate(guide.point, 'Erase guide')
+      tag.textContent = ''
+      return
+    }
+    marker.hidden = true
     const seam = seamAt(
       e,
       ed.doc.parts.find((p) => p.id === id),
@@ -694,6 +844,13 @@ export function gestures(ed: Editor) {
       })
       ed.setTool('Select')
       return
+    }
+    if (ed.tool === 'Eraser' && !e.altKey) {
+      const index = feature(hit, undefined, true)?.guide
+      if (index !== undefined) {
+        ed.edit(() => ed.doc.guides?.splice(index, 1))
+        return
+      }
     }
     if (!drawing() && !p && !(ed.tool === 'Move' && ed.ids.length)) {
       notice('Click a visible object')
@@ -800,7 +957,8 @@ export function gestures(ed: Editor) {
     const plane = new T.Plane().setFromNormalAndCoplanarPoint(drawing() ? normal : up, base)
     draft = {
       base,
-      markStart: ed.tool === 'Dimension' ? anchor(base, p) : undefined,
+      tapeEdge: ed.tool === 'Measure' ? snap?.edge : undefined,
+      markStart: ed.tool === 'Dimension' ? anchor(base, snap?.part ?? p) : undefined,
       normal,
       plane,
       q,
@@ -901,7 +1059,7 @@ export function gestures(ed: Editor) {
             start: d.markStart!,
             end: anchor(
               end,
-              ed.doc.parts.find((p) => p.id === hit?.object.userData.id),
+              snap?.part ?? ed.doc.parts.find((p) => p.id === hit?.object.userData.id),
             ),
             offset: 0,
             unit: 'm',
@@ -916,26 +1074,19 @@ export function gestures(ed: Editor) {
       return
     }
     if (drawing()) {
-      let end = point(hit, ed.tool === 'Measure' ? undefined : d.plane)
+      let end = point(
+        hit,
+        ed.tool === 'Measure' && (ed.tapeMode !== 0 || !d.tapeEdge) ? undefined : d.plane,
+      )
       if (lock && ed.tool === 'Line') {
-        const [x, z] = d.points.at(-1)!
-        const start = new V(x, 0, z).applyQuaternion(d.q).add(d.base)
-        const projected = v.screen(start.clone().add(lock)).sub(v.screen(start))
-        const delta = new T.Vector2(e.offsetX, e.offsetY).sub(v.screen(start))
-        const length =
-          projected.length() > 0.01
-            ? delta.dot(projected) / projected.lengthSq()
-            : -delta.y / v.scale
-        end = start.addScaledVector(lock, ed.grid(length))
-        indicate(end, 'Axis')
-      } else if (end && e.shiftKey && ed.tool === 'Line') {
-        const [x, z] = d.points.at(-1)!
-        const a = end.clone().sub(d.base).applyQuaternion(d.q.clone().invert())
-        if (Math.abs(a.x - x) > Math.abs(a.z - z)) a.z = z
-        else a.x = x
-        end.copy(a.applyQuaternion(d.q).add(d.base))
-        indicate(end, 'Axis')
-      }
+        const start = segmentStart(d)
+        const distance =
+          axisDistance(v.ray.ray, start, lock) ?? (v.screen(start).y - e.offsetY) / v.scale
+        const amount = snap ? snap.point.clone().sub(start).dot(lock) : ed.grid(distance)
+        end = start.clone().addScaledVector(lock, amount)
+        indicate(end, axisName(lock) + ' axis')
+        tracking.innerHTML = trace(start, end, true)
+      } else if (end && ed.tool === 'Line') align(d, end, e)
       if (end && ed.tool === 'Line') {
         const [x, z] = d.points.at(-1)!
         const direction = end.clone().sub(new V(x, 0, z).applyQuaternion(d.q).add(d.base))
@@ -949,24 +1100,31 @@ export function gestures(ed: Editor) {
       let amount = 0
       if (ed.tool === 'Move') {
         const end = v.ray.ray.intersectPlane(d.plane, new V())
+        const target = ed.snapping ? feature(hit) : undefined
+        marker.hidden = true
+        tracking.replaceChildren()
         if (lock) {
-          const projected = v.screen(d.base.clone().add(lock)).sub(v.screen(d.base))
-          const value =
-            projected.length() > 0.01
-              ? (dx * projected.x + dy * projected.y) / projected.lengthSq()
-              : -dy / v.scale
-          delta.copy(lock).multiplyScalar(ed.grid(value))
+          const value = target
+            ? target.point.clone().sub(d.base).dot(lock)
+            : ed.grid(axisDistance(v.ray.ray, d.base, lock) ?? -dy / v.scale)
+          delta.copy(lock).multiplyScalar(value)
+          const dest = d.base.clone().add(delta)
+          if (target) tracking.innerHTML = trace(target.point, dest, true)
+          indicate(dest, axisName(lock) + ' axis')
+        } else if (target && !e.shiftKey) {
+          delta.copy(target.point).sub(d.base)
+          indicate(target.point, target.kind)
         } else if (e.shiftKey) delta.y = ed.grid(-dy / v.scale)
         else if (end) {
           delta.copy(end).sub(d.base)
           delta.set(ed.grid(delta.x), 0, ed.grid(delta.z))
         }
+        if (delta.lengthSq() > 1e-12) d.direction = delta.clone().normalize()
       } else if (ed.tool === 'Push/Pull') {
         const axis = v.screen(d.base.clone().add(d.normal)).sub(v.screen(d.base))
+        const distance = axisDistance(v.ray.ray, d.base, d.normal)
         amount = ed.grid(
-          axis.length() < v.scale * 0.12
-            ? -dy / v.scale
-            : axis.dot(new T.Vector2(dx, dy)) / axis.lengthSq(),
+          axis.length() < v.scale * 0.12 || distance === undefined ? -dy / v.scale : distance,
         )
       } else if (ed.tool === 'Rotate')
         amount = Math.round(dx / (e.shiftKey ? 1 : 5)) * (e.shiftKey ? 1 : 5)
@@ -1027,7 +1185,7 @@ export function gestures(ed: Editor) {
         if (stroke.length < 2000) stroke.push([e.offsetX, e.offsetY])
         lasso.innerHTML = `<polygon stroke="#b65a08" stroke-dasharray="5 3" fill="#ffb94833" points="${stroke.map((p) => p.join(',')).join(' ')}"/>`
       } else if (ed.tool === 'Eraser') previewErase(e)
-      else if (drawing()) point(v.pointer(e))
+      else if (drawing() || ed.tool === 'Move') point(v.pointer(e))
       else if (down && ed.tool === 'Select') {
         const x = down.offsetX,
           y = down.offsetY
@@ -1102,6 +1260,12 @@ export function gestures(ed: Editor) {
       ed.enterGroup()
   })
   c.addEventListener('pointercancel', () => ed.cancel())
+  window.addEventListener('keyup', (e) => {
+    if (e.key === 'Shift' && held) {
+      held = undefined
+      updateConstraint()
+    }
+  })
   window.addEventListener('keydown', (e) => {
     if (
       document.querySelector('dialog[open]') ||
@@ -1110,7 +1274,32 @@ export function gestures(ed: Editor) {
       e.repeat
     )
       return
+    if (ed.tool === 'Line' && draft) {
+      if (e.key === 'Alt') {
+        e.preventDefault()
+        inferenceMode = (inferenceMode + 1) % 3
+        held = current = undefined
+        updateConstraint()
+        return
+      }
+      if (e.key === 'Shift' && !lock && draft.direction) {
+        held = current ?? { direction: draft.direction.clone(), kind: 'Through point' }
+        updateConstraint()
+      }
+      if (e.key === 'ArrowDown' && !lock && (held || current?.reference)) {
+        held = held ? undefined : current
+        updateConstraint()
+        e.preventDefault()
+        return
+      }
+    }
     if (e.altKey) return
+    if (e.key === 'Control' && ed.tool === 'Measure') {
+      ed.tapeMode = (ed.tapeMode + 1) % 3
+      if (ed.tapeMode === 2) v.pendingGuide = undefined
+      v.render()
+      ed.refresh()
+    }
     if (e.key === 'Control' && ed.tool === 'Move') {
       copying = !copying
       updateConstraint()
@@ -1141,6 +1330,7 @@ export function gestures(ed: Editor) {
         notice('The line must stay in the current sketch plane')
         return
       }
+      held = undefined
       lock = next
       updateConstraint()
       return

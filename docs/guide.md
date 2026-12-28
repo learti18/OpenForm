@@ -70,7 +70,7 @@ Choose **Camera → Match New Photo** and pick a local JPEG, PNG or WebP. Use a 
 | S | Uniform scale. Pick a part and enter a positive factor. Use Properties to change one dimension. |
 | B | Paint. Select a swatch and click a face. Shift-click paints the entire part. In Select mode a swatch applies immediately to the selection. Alt-click with Paint to sample a finish. |
 | E | Click a highlighted shared boundary to merge flat faces. Click inside an object to erase it. Undo with Ctrl+Z. |
-| T | Measure between two points. The ruler in **Properties** shows live world-aligned selection dimensions. |
+| T | Tape Measure. Tap Ctrl to cycle between guide lines, guide points and distance only. The ruler in **Properties** shows live world-aligned selection dimensions. |
 | O, H, Z | Orbit, pan and zoom. Middle-drag orbits, Shift+middle-drag or right-drag pans and the wheel zooms. Double-click the wheel to center the point under the pointer. |
 | F | Offset. Pick a profile near an edge. Move inward or outward, then click or type a distance. With a single profile selected, a signed distance works immediately. Use a negative distance for an inset. |
 | Shift+Z | Fit the model. **View → Fit selection** isolates framing around selected parts. |
@@ -80,7 +80,7 @@ Choose **Camera → Match New Photo** and pick a local JPEG, PNG or WebP. Use a 
 | Ctrl+Z, Ctrl+Y | Undo or redo. |
 | ? | Show keyboard shortcuts. |
 
-The ground uses X and Y, with Z for height. The base center anchors each part. Drawing on a surface uses its local axes. In a blank front or side view, the origin plane faces the camera. The magnet toggles snapping. Change the step in the status bar or choose **Off**. Watch for endpoint and midpoint indicators.
+The ground uses X and Y, with Z for height. The base center anchors each part. Drawing on a surface uses its local axes. In a blank front or side view, the origin plane faces the camera. The magnet toggles snapping. Click the step in the status bar and choose **Geometry only** to use feature snaps without grid rounding. **Off** disables both. The magnet restores the last active setting.
 
 Lengths default to meters. Examples include `1.2`, `1200 mm`, `120 cm`, `4 ft`, `48 in`, `4'` and `48"`. Use a decimal point, one unit per value, and commas between dimensions. The display rounds to 0.00001 m. For precise starts, use the numeric box or cylinder dialog. Position can also be set after creation in **Properties**.
 
@@ -92,6 +92,23 @@ Lengths default to meters. Examples include `1.2`, `1200 mm`, `120 cm`, `4 ft`, 
 - **Protractor** measures an angle on the current plane. **Text** attaches a label to a clicked point. Click its label to edit text and offsets. **3D Text** creates a mesh using the bundled Latin outlines. Recreate the mesh to change its wording.
 - **Set travel** gives each selected part an independent offset. Use **Interact** to toggle a part between its two positions. To remove travel, set all three values to zero.
 - **Sandbox → From scratch** builds an open terrain mesh. Sculpt raises a smooth patch around a picked point. Hold Shift to lower it. Stamp makes a level pad with a blended edge. The surface has no enclosed volume.
+
+### Use construction guides
+
+1. Start with a flat rectangle. Press **T**. Look for **Guide lines** in the lower left corner. Tap Ctrl if necessary.
+2. Click near the middle of an edge. Move toward the inside and enter `250 mm`. OpenForm places a dashed parallel guide at that distance. Starting away from a straight edge places a guide point instead.
+3. Repeat from a neighboring edge. Start a rectangle or line where the two guides cross. Look for **Intersection** before you click.
+4. Tap Ctrl in Tape Measure to switch to **Guide points**. Pick a start, move in the desired direction and type a length. Tap Ctrl again for **Distance** to measure without adding guides.
+
+**View → Guides** hides guides and suspends guide snapping. With Eraser active, click a guide to remove it. Hold Alt to ignore guides under the pointer. **Edit → Delete Guides** clears all guides, including hidden ones. Use Ctrl+Z to undo.
+
+Guides store world positions in the project. They stay in place when a part moves, apply across editing groups and are omitted from geometry and image exports. A document can hold up to 1,000 guides.
+
+### Draw relative to another edge
+
+With **Line**, hover over a straight edge to acquire a reference and move away. The previous segment of the current line also acts as a reference. Magenta indicates a parallel or perpendicular alignment. Hold Shift to lock the current direction while you find a length. Tap Down to keep a parallel or perpendicular alignment locked and tap it again to release it. Tapping Alt during a line cycles through normal alignment, free direction, and parallel or perpendicular only. Point snaps remain active.
+
+Hover over a corner or midpoint and move away along an axis for a **From point** alignment. For a tangent, start the line outside a circular profile on its plane and approach the rim. The **Tangent** marker uses the mathematical circle. The displayed rim still consists of 64 segments.
 
 ### Attached dimensions
 

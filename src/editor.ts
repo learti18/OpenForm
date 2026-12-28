@@ -118,6 +118,7 @@ export class Editor {
       return true
     }
   })()
+  tapeMode = 0
   eyeHeight = 1.65
   walkSpeed = 1.5
   setNavigation(mode: NavigationTool) {
@@ -135,6 +136,7 @@ export class Editor {
           : 'crosshair'
     this.refresh()
   }
+  snapping = true
   spacing = 0.1
   saved = true
   refresh = () => {}
@@ -177,7 +179,7 @@ export class Editor {
     )
   }
   grid(n: number) {
-    return snap(n, this.spacing)
+    return snap(n, this.snapping ? this.spacing : 0)
   }
   snapshot() {
     return JSON.stringify(this.doc)

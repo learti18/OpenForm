@@ -191,3 +191,38 @@ test('two-point lens shift keeps the eye level and survives view history and fil
   await page.keyboard.press('Shift+z')
   await expect(page.locator('#lensShift')).toHaveValue('0')
 })
+
+test('placing facade guides in perspective leaves the model geometry unchanged', async ({
+  page,
+}) => {
+  await page.goto(pathToFileURL(resolve('dist/index.html')).href)
+  const move = async (x: number, y: number) => page.mouse.move(x, y)
+  const enter = async (s: string) => {
+    await page.keyboard.type(s)
+    await page.keyboard.press('Enter')
+  }
+  await page.keyboard.press('t')
+  await page.mouse.click(463, 226)
+  await move(466, 292)
+  await enter('1m')
+  await page.mouse.click(402, 337)
+  await move(460, 335)
+  await enter('1.25m')
+  await expect(page.locator('#construction line')).toHaveCount(2)
+  await page.keyboard.press('l')
+  await move(402, 337)
+  await page.mouse.click(462, 331)
+  await move(531, 341)
+  await move(587, 350)
+  await expect(page.locator('#inference')).toHaveAttribute('data-kind', 'Perpendicular')
+  await expect(page.locator('#tracking line')).toHaveCount(2)
+  await page.screenshot({ path: 'docs/guides.png' })
+  await page.keyboard.press('Escape')
+  const parts = () =>
+    page.evaluate(() => JSON.parse(localStorage.getItem('openform.v1.model')!).parts)
+  const before = await parts()
+  await page.keyboard.press('Control+z')
+  await page.keyboard.press('Control+z')
+  await expect(page.locator('#construction line')).toHaveCount(0)
+  expect(await parts()).toEqual(before)
+})

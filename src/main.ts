@@ -198,6 +198,7 @@ const menus: Record<string, MenuItem[]> = {
     ['editGroup', 'Edit selected group', 'Group'],
     ['exitGroup', 'Close group', 'Ungroup'],
     ['delete', 'Delete', 'Trash2', 'Del'],
+    ['deleteGuides', 'Delete Guides', 'Eraser'],
   ],
   Camera: [
     ['previous', 'Previous', 'ArrowLeft', 'Alt ←'],
@@ -248,6 +249,7 @@ const menus: Record<string, MenuItem[]> = {
     ['BackEdges', 'Back Edges', 'Box', 'K'],
     ['Grid', 'Grid', 'Grid3X3'],
     ['Axes', 'Axes', 'Axis3D'],
+    ['guides', 'Guides', 'Ruler'],
     ['Edges', 'Edges', 'Box'],
     ['Shadows', 'Shadows', 'Sun'],
     ['fit', 'Zoom extents', 'Maximize', 'Shift Z'],
@@ -333,9 +335,9 @@ const menus: Record<string, MenuItem[]> = {
   Projection: [...projections, ['lens', 'Field of View…', 'Camera'], ...standards],
   Scenes: [],
   Style: ['Shaded', 'Monochrome', 'X-ray'].map((s) => ['style:' + s, s, 'Box']),
-  Spacing: [0, 0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1].map((n) => [
+  Spacing: [-1, 0, 0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1].map((n) => [
     'step:' + n,
-    n ? n + ' m' : 'Off',
+    n < 0 ? 'Geometry only' : n ? n + ' m' : 'Off',
     'Magnet',
   ]),
 }
@@ -360,7 +362,7 @@ function menu(name: string, origin: DOMRect, entries = menus[name]) {
   popup.innerHTML = entries
     .map(
       ([cmd, label, svg, key]) =>
-        `<button data-action="${cmd}">${icon(cmd === v.projection || cmd === (ed.largeTools ? 'largeTools' : 'labels') || (cmd === 'BackEdges' && v.backEdges) ? 'Check' : svg || '', 16)}${label}<kbd>${key || ''}</kbd></button>`,
+        `<button data-action="${cmd}">${icon((cmd === 'guides' && v.showGuides) || cmd === v.projection || cmd === (ed.largeTools ? 'largeTools' : 'labels') || (cmd === 'BackEdges' && v.backEdges) ? 'Check' : svg || '', 16)}${label}<kbd>${key || ''}</kbd></button>`,
     )
     .join('')
   popup.hidden = false
@@ -431,7 +433,7 @@ v.canvas.addEventListener('pointerup', (e) => {
   if (ed.scope.length) items.push(['exitGroup', 'Close Group', 'X', 'Esc'])
   menu('Context', new DOMRect(e.clientX, e.clientY), items)
 })
-let oldSpacing = 0.1
+
 function paint(color: string) {
   ed.finish = color
   if (ed.ids.length && ed.tool !== 'Paint')
@@ -1122,6 +1124,12 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
     case 'dims':
       v.dimensions = !v.dimensions
       break
+    case 'guides':
+      v.showGuides = !v.showGuides
+      break
+    case 'deleteGuides':
+      ed.edit(() => delete ed.doc.guides)
+      return
     case 'Grid':
       v.grid.visible = !v.grid.visible
       break
@@ -1142,11 +1150,11 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
       else folded.add(arg)
       break
     case 'snap':
-      if (ed.spacing) oldSpacing = ed.spacing
-      ed.spacing = ed.spacing ? 0 : oldSpacing
+      ed.snapping = !ed.snapping
       break
     case 'step':
-      ed.spacing = i
+      ed.snapping = i !== 0
+      if (i !== 0) ed.spacing = Math.max(0, i)
       break
     case 'paint':
       paint(arg)

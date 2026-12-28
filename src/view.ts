@@ -1,5 +1,6 @@
 import { dimensionSvg } from './dimensions'
-import type { Dimension } from './model'
+import { guideSvg } from './guides'
+import type { Dimension, Guide } from './model'
 import { inside } from './groups'
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -88,6 +89,10 @@ export class View {
   )
   scope: number[] = []
   dimensions = false
+  showGuides = true
+  pendingGuide?: Guide
+  private construction = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  private lines: Guide[] = []
   showAnnotations = true
   pending?: Dimension
   private marks: Dimension[] = []
@@ -101,7 +106,8 @@ export class View {
     public host: HTMLElement,
     public cube: HTMLElement,
   ) {
-    host.append(this.canvas, this.labels)
+    this.construction.id = 'construction'
+    host.append(this.canvas, this.construction, this.labels)
     this.labels.id = 'dimensions'
     this.canvas.setAttribute('aria-label', '3D modeling viewport')
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
@@ -449,6 +455,7 @@ export class View {
     this.grid.quaternion.copy(this.axes.quaternion)
     this.selected = doc.parts.filter((p) => selected.includes(p.id))
     const visible = new Set(doc.layers.filter((l) => !l.hidden).map((l) => l.name))
+    this.lines = doc.guides ?? []
     this.marks = doc.dimensions ?? []
     this.visibleParts.clear()
     const seen = new Set<number>()
@@ -543,6 +550,13 @@ export class View {
       this.renderer.clippingPlanes = this.section ? [this.section] : []
       this.renderer.render(this.scene, this.camera)
       this.drawCube()
+      this.construction.innerHTML = guideSvg(
+        this.showGuides ? this.lines : [],
+        this.pendingGuide,
+        this.camera,
+        this.width,
+        this.height,
+      )
       this.drawDimensions()
     })
   }

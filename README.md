@@ -18,6 +18,8 @@ The camera starts in perspective with a 35° vertical field of view. Try **Camer
 
 ![Level architectural view with adjustable lens shift](docs/two-point.png)
 
+Use **T** for construction lines, points and distance. Tap **Ctrl** to cycle modes. Start **Line** and hover over an edge for parallel or perpendicular alignment. Hold **Shift** to keep that direction, or use **Alt** to cycle inference modes. [See construction guides and alignment in perspective](docs/guides.png).
+
 Read the [modeling guide](docs/guide.md) for a room-and-window exercise, shortcuts, units, drawing exports and file behavior.
 
 ## Try an assembly

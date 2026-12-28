@@ -46,7 +46,9 @@ export type Dimension = {
   offset: number
   unit: DimensionUnit
 }
+export type Guide = { point: [number, number, number]; direction?: [number, number, number] }
 export type Project = {
+  guides?: Guide[]
   dimensions?: Dimension[]
   version: 1
   axes?: { origin: [number, number, number]; angle: number }
@@ -191,6 +193,20 @@ export function parseProject(raw: string): Project {
       !num(doc.axes.angle))
   )
     fail()
+  if (doc.guides !== undefined) {
+    if (!Array.isArray(doc.guides) || doc.guides.length > 1000) fail()
+    for (const g of doc.guides) {
+      if (!Array.isArray(g?.point) || g.point.length !== 3 || !g.point.every(num)) fail()
+      if (
+        g.direction !== undefined &&
+        (!Array.isArray(g.direction) ||
+          g.direction.length !== 3 ||
+          !g.direction.every(num) ||
+          Math.abs(Math.hypot(...g.direction) - 1) > 1e-6)
+      )
+        fail()
+    }
+  }
   if (doc.views !== undefined) {
     if (!Array.isArray(doc.views) || doc.views.length > 100) fail()
     for (const v of doc.views) {

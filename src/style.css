@@ -1201,3 +1201,64 @@ dialog input[type='color'] {
     padding-top: 3px;
   }
 }
+
+#construction,
+#tracking {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: hidden;
+  fill: none;
+  stroke: #5d5368;
+  stroke-width: 1.35;
+}
+#construction line {
+  stroke-dasharray: 7 5;
+}
+#tracking {
+  stroke: #b1378b;
+  stroke-width: 2;
+}
+#inference:not([data-kind='Grid'], [data-kind='Face']) {
+  --cue: #067951;
+  background: var(--cue);
+  box-shadow: 0 0 0 1px var(--cue);
+}
+#inference:is([data-kind='On edge'], [data-kind='Midpoint'], [data-kind='Center']) {
+  --cue: #876118;
+}
+#inference:is(
+  [data-kind='Parallel'],
+  [data-kind='Perpendicular'],
+  [data-kind='Tangent'],
+  [data-kind='From point'],
+  [data-kind='Through point'],
+  [data-kind='Locked']
+) {
+  --cue: #982477;
+}
+#inference:not([data-kind='Grid'], [data-kind='Face'])::after {
+  content: attr(data-kind);
+  white-space: nowrap;
+  position: absolute;
+  left: 13px;
+  top: 13px;
+  font-size: 11px;
+  color: white;
+  padding: 4px 7px;
+  border-radius: 4px;
+  background: var(--cue);
+}
+#inference[data-kind='Midpoint'] {
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+#inference[data-kind='Midpoint']::after {
+  transform: rotate(-45deg) translate(12px, -13px);
+  transform-origin: left top;
+}
+#inference[data-kind='Center'] {
+  outline: 1px solid #876118;
+  outline-offset: 3px;
+}

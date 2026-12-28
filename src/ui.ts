@@ -206,7 +206,7 @@ const toolIcons = [
 ]
 const hints = [
   'Shift toggles. Ctrl adds. Ctrl+Shift removes. Drag right to enclose, left to cross.',
-  'Click vertices. Arrows lock direction. Close at the start or press Enter for a line.',
+  'Hover an edge for alignment. Shift locks, Alt cycles inference. Enter ends a line.',
   'Pick opposite corners or type width, depth. Ctrl centers. Arrows lock the plane.',
   'Pick a center, then a radius. Type a length for precision.',
   'Pull to extrude. Push inward to cut. Double-click another face to repeat.',
@@ -215,7 +215,7 @@ const hints = [
   'Drag horizontally or enter a scale factor.',
   'Paint one face. Shift paints the whole object. Alt samples a finish.',
   'Click a highlighted seam to merge faces. Click inside a part to erase it.',
-  'Pick two points to measure the distance.',
+  'Ctrl cycles guide lines, guide points and distance. Pick two points or type a length.',
   'Drag to orbit. Shift-drag to pan. Double-click to center.',
   'Drag to pan the view. Scroll to zoom.',
   'Drag up or down to zoom.',
@@ -444,6 +444,11 @@ export function refresh(ed: Editor) {
   $<HTMLButtonElement>('redo').disabled = !ed.history.canRedo
   $('hint').innerHTML =
     `<b>${ed.tool}</b><span class="clip">${hints[tools.indexOf(ed.tool)]}</span>`
+  if (ed.tool === 'Measure') {
+    const mode = ['Guide lines', 'Guide points', 'Distance'][ed.tapeMode]
+    $('hint').innerHTML =
+      `<b>Tape Measure · ${mode}</b><span class="clip">Ctrl switches mode. Pick two points or enter a length.</span>`
+  }
   if (ed.nav) {
     const help = {
       'Zoom Window': 'Drag a rectangle around the area to enlarge.',
@@ -455,8 +460,8 @@ export function refresh(ed: Editor) {
     $('hint').innerHTML = `<b>${ed.nav}</b><span class="clip">${help[ed.nav]}</span>`
   }
   $('snap').innerHTML =
-    btn('snap', 'Toggle snapping', 'Magnet', 16, ed.spacing ? 'enabled' : '') +
-    `<button data-action="Spacing">${ed.spacing ? ed.spacing + ' m' : 'Off'} ${icon('ChevronDown', 13)}</button>`
+    btn('snap', 'Toggle snapping', 'Magnet', 16, ed.snapping ? 'enabled' : '') +
+    `<button data-action="Spacing">${ed.snapping ? (ed.spacing ? ed.spacing + ' m' : 'Geometry') : 'Off'} ${icon('ChevronDown', 13)}</button>`
   const toggles: [string, string, boolean][] = [
     ['Grid', 'Grid3X3', v.grid.visible],
     ['Axes', 'Axis3D', v.axes.visible],
