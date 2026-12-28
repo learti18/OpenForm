@@ -783,7 +783,7 @@ test('position by dragging, change eye height, and drag to walk toward a target'
 test('Large Tool Set, alternate toolbar and familiar keyboard commands', async ({ page }) => {
   const bar = page.getByRole('toolbar', { name: 'Large Tool Set' })
   await expect(bar.locator('button')).toHaveCount(40)
-  for (const height of [900, 768]) {
+  for (const height of [900, 768, 660, 650]) {
     await page.setViewportSize({ width: 1366, height })
     await expect(bar.getByRole('button', { name: 'Section Plane' })).toBeInViewport({ ratio: 0.98 })
   }
@@ -872,4 +872,28 @@ test('double-clicking the next cap repeats the Push/Pull distance', async ({ pag
   await enter(page, '0.75')
   await page.mouse.dblclick(905, 460)
   expect((await model(page)).parts.map((p) => p.h)).toEqual([1.75, 1.75])
+})
+
+test('right-click edits the picked part while right-drag only pans', async ({ page }) => {
+  await box(page, '2,2,1', '-2,0,0')
+  await box(page, '2,2,1', '2,0,0')
+  await click(page, 'Projection')
+  await click(page, 'view:Top')
+  await page.mouse.click(315, 460, { button: 'right' })
+  await page.locator('#popup [data-action="sameLayer"]').click()
+  await expect(page.locator('#side')).toContainText('2 objects selected')
+  await page.mouse.click(905, 460, { button: 'right' })
+  await page.locator('#popup [data-action="group"]').click()
+  const [a, b] = (await model(page)).parts
+  expect(a.group).toBeDefined()
+  expect(b.group).toBe(a.group)
+  await page.mouse.move(315, 460)
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.move(420, 470, { steps: 4 })
+  await page.mouse.up({ button: 'right' })
+  await expect(page.locator('#popup')).toBeHidden()
+  await page.mouse.click(420, 470, { button: 'right' })
+  await expect(page.locator('#popup')).toContainText('Edit Group')
+  await page.locator('#popup [data-action="editGroup"]').click()
+  await expect(page.locator('#scope')).toContainText('Group')
 })

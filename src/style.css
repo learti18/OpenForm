@@ -1189,3 +1189,15 @@ dialog input[type='color'] {
     display: none;
   }
 }
+
+@media (max-height: 710px) {
+  #tools.large {
+    --tool-height: clamp(24px, calc((100dvh - 141px) / 20), 27px);
+    padding-block: 5px;
+    scrollbar-width: thin;
+  }
+  #tools.large [role='group'] + [role='group'] {
+    margin-top: 3px;
+    padding-top: 3px;
+  }
+}

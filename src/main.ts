@@ -339,8 +339,7 @@ const menus: Record<string, MenuItem[]> = {
     'Magnet',
   ]),
 }
-function menu(name: string, origin: DOMRect) {
-  let entries = menus[name]
+function menu(name: string, origin: DOMRect, entries = menus[name]) {
   if (name === 'Scenes') {
     entries = [['saveView', 'Save current view…', 'Plus']]
     for (const [idx, scene] of (ed.doc.views || []).entries()) {
@@ -372,6 +371,66 @@ function menu(name: string, origin: DOMRect) {
       ? Math.max(6, origin.top - popup.offsetHeight - 6)
       : origin.bottom + 5) + 'px'
 }
+// Preserve right-drag panning. Use a stationary right-click to target the
+// object under the pointer without losing a multi-selection it belongs to.
+let rightDown: PointerEvent | undefined
+v.canvas.addEventListener('contextmenu', (e) => e.preventDefault())
+v.canvas.addEventListener('pointerdown', (e) => {
+  rightDown = e.button === 2 ? e : undefined
+})
+v.canvas.addEventListener('pointermove', (e) => {
+  if (rightDown && Math.hypot(e.clientX - rightDown.clientX, e.clientY - rightDown.clientY) > 4)
+    rightDown = undefined
+})
+v.canvas.addEventListener('pointerup', (e) => {
+  if (!rightDown || e.button !== 2) return
+  rightDown = undefined
+  if (ed.nav || ed.tool !== 'Select') return
+  const hit = v.pointer(e)
+  const p = ed.visible.find((part) => part.id === hit?.object.userData.id)
+  if (!p || !ed.ids.includes(p.id)) ed.select(p, false, e.altKey)
+  const items: MenuItem[] = []
+  if (p) {
+    items.push(
+      ['info', 'Entity Info', 'Settings2'],
+      ['delete', 'Erase', 'Eraser', 'Del'],
+      ['focus', 'Zoom Selection', 'Focus'],
+    )
+    if (ed.editableGroup !== undefined)
+      items.push(
+        ['editGroup', 'Edit Group', 'Group'],
+        ['ungroup', 'Explode Group', 'Ungroup', 'Ctrl Shift G'],
+      )
+    else items.push(['group', 'Make Group', 'Group', 'Ctrl G'])
+    items.push(['component', 'Make Component…', 'Component', 'G'])
+    if (ed.selected.some((part) => part.component)) items.push(['unique', 'Make Unique', 'Square'])
+    items.push(['copy', 'Duplicate', 'Copy', 'Ctrl D'], ['flip', 'Flip…', 'FlipHorizontal'])
+    if (ed.ids.length === 1) {
+      items.push(
+        ['sameMaterial', 'Select Same Material', 'PaintBucket'],
+        ['sameLayer', 'Select Same Layer', 'Layers'],
+      )
+      if (['box', 'circle', 'path'].includes(p.kind))
+        items.push(['tool:28', 'Offset', 'Proportions', 'F'])
+    } else if (
+      ed.selected.every(
+        (part) => !part.h && !part.component && ['box', 'circle', 'path'].includes(part.kind),
+      )
+    ) {
+      items.push(['mergeFaces', 'Merge Adjacent Faces', 'Blend'])
+    } else if (ed.selected.every((part) => part.h)) items.push(['Solids', 'Solid Tools…', 'Blend'])
+    if (desktop && p.h) items.push(['inspect', 'Inspect Solid…', 'Scan'])
+  } else {
+    items.push(
+      ['all', 'Select All', 'SquareDashed', 'Ctrl A'],
+      ['fit', 'Zoom Extents', 'Maximize', 'Shift Z'],
+      ['Standard', 'Standard Views…', 'Frame'],
+      ['Toolbars', 'Toolbars…', 'Grid3X3'],
+    )
+  }
+  if (ed.scope.length) items.push(['exitGroup', 'Close Group', 'X', 'Esc'])
+  menu('Context', new DOMRect(e.clientX, e.clientY), items)
+})
 let oldSpacing = 0.1
 function paint(color: string) {
   ed.finish = color
@@ -394,6 +453,25 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
     return
   }
   switch (op) {
+    case 'info':
+      content.classList.remove('closed')
+      folded.delete('Properties')
+      ed.refresh()
+      document.querySelector('aside')!.scrollTop = 0
+      return
+    case 'sameLayer':
+    case 'sameMaterial': {
+      const key = op === 'sameLayer' ? 'layer' : 'finish'
+      if (!selected.length) return
+      const matches = ed.visible.filter((p) => p[key] === selected[0][key])
+      const groups = new Set(matches.map((p) => pathOf(p)[ed.scope.length]).filter(Boolean))
+      const ids = new Set(matches.map((p) => p.id))
+      ed.ids = ed.visible
+        .filter((p) => ids.has(p.id) || groups.has(pathOf(p)[ed.scope.length]))
+        .map((p) => p.id)
+      ed.update()
+      return
+    }
     case 'largeTools':
     case 'labels':
       ed.largeTools = op === 'largeTools'

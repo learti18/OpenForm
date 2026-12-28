@@ -10,7 +10,7 @@ Click the title to rename the document. Save with **Ctrl+S**. On Windows, choose
 
 ## Find a tool
 
-The default **Large Tool Set** has two columns on the left. The groups run from selection and materials through drawing, editing, measurement and navigation. Hover to see a name and shortcut. Use **View → Toolbars → Labeled tools** for a shorter bar with names. The layout is a local preference. The bottom bar offers standard directions in the large layout and camera tools in the labeled layout.
+The default **Large Tool Set** has two columns on the left. The groups run from selection and materials through drawing, editing, measurement and navigation. Hover to see a name and shortcut. Use **View → Toolbars → Labeled tools** for a shorter bar with names. Right-click in Select mode for Entity Info, grouping, selection by layer or material, and other commands for the picked geometry. Right-click empty space for views or toolbars. Right-drag still pans. The layout is a local preference. The bottom bar offers standard directions in the large layout and camera tools in the labeled layout.
 
 Press **Shift+S** or **Ctrl+K** to look up a command. Press **?** for the shortcut list. **F** now means Offset, **Shift+Z** frames all visible geometry, **G** makes a component and **Shift+G** draws a polygon.
 
