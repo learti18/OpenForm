@@ -12,6 +12,8 @@ For the browser version, open `index.html` from its extracted folder in a deskto
 
 Use **File → New model** for a blank document. Press **R**, pick a point, type `4,3` and press Enter. Press **P**, click the face and enter `2.5`. Press **F** to frame it. Save an editable copy with **Ctrl+S**.
 
+The camera starts in perspective with a 35° vertical field of view. Try **Camera → Two-Point Perspective** for architecture or choose **Parallel Projection** and **Standard Views → Iso** for a technical view. **Draw** and **Tools** expose the sketch, editing, annotation and terrain commands. See the [Camera menu](docs/camera.png) and [Tools menu](docs/tool-menu.png).
+
 Read the [modeling guide](docs/guide.md) for a room-and-window exercise, shortcuts, units, drawing exports and file behavior.
 
 ## Try an assembly

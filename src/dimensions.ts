@@ -53,6 +53,18 @@ export function dimensionSvg(
     return ''
   const a = screen(start),
     b = screen(end)
+  if (mark.caption) {
+    const label = mark.caption
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+    const dx = mark.dx!,
+      dy = mark.offset,
+      w = mark.caption.length * 7.8 + 20,
+      left = dx < 0 ? dx - w : dx
+    return `<g transform="translate(${a.x} ${a.y})"><path stroke="#483727" stroke-width="1.4" fill="none" d="M0 0L${dx} ${dy}"/><circle r="3" fill="#483727"/><g data-action="dimension:${i}" role="button" aria-label="Edit label"><rect x="${left}" y="${dy - 13}" width="${w}" height="26" rx="5" fill="#363631"/><text fill="white" x="${left + 10}" y="${dy + 4}" font-size="13" font-family="Arial,sans-serif">${label}</text></g></g>`
+  }
   if (a.distanceTo(b) < 2) return ''
   const n = perpendicular(a, b),
     t = b.clone().sub(a).normalize()

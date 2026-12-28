@@ -1,3 +1,9 @@
+import { Photo } from './photo'
+import { terrain } from './terrain'
+import { lettering } from './lettering'
+import { flip } from './sketch'
+import { offsetProfile } from './solids'
+import { navigation, type NavigationTool } from './navigation'
 import { membership, pathOf, regroup, commonScope } from './groups'
 import { desktop, native, openNativeFile, type Inspection } from './native'
 import { dxfParts, type DxfDrawing } from './dxf'
@@ -36,6 +42,9 @@ const popup = $('popup'),
 const content = document.querySelector('main')!
 if (window.innerWidth <= 920) content.classList.add('closed')
 setup()
+const photo = new Photo(ed)
+ed.clearPhoto = () => photo.clear()
+navigation(ed)
 gestures(ed)
 ed.refresh = () => refresh(ed)
 ed.update()
@@ -153,6 +162,18 @@ function promptFor(title: string, value: string, callback: (value: string) => vo
   )
 }
 type MenuItem = [string, string, string?, string?]
+const toolItem = (i: number, label: string, icon: string): MenuItem => [
+  'tool:' + i,
+  label,
+  icon,
+  keys[i],
+]
+const projections: MenuItem[] = [
+  ['Parallel', 'Parallel Projection', 'Box'],
+  ['Perspective', 'Perspective', 'Cuboid'],
+  ['TwoPoint', 'Two-Point Perspective', 'House'],
+]
+const standards = views.map((s): MenuItem => ['view:' + s, s, 'Frame'])
 const menus: Record<string, MenuItem[]> = {
   File: [
     ['new', 'New model', 'FilePlus', 'Ctrl N'],
@@ -177,7 +198,49 @@ const menus: Record<string, MenuItem[]> = {
     ['exitGroup', 'Close group', 'Ungroup'],
     ['delete', 'Delete', 'Trash2', 'Del'],
   ],
+  Camera: [
+    ['previous', 'Previous', 'ArrowLeft', 'Alt ←'],
+    ['next', 'Next', 'ArrowRight', 'Alt →'],
+    ['Standard', 'Standard Views', 'ChevronRight'],
+    ...projections,
+    ['matchPhoto', 'Match New Photo…', 'Image'],
+    ['editPhoto', 'Edit Matched Photo', 'Pencil'],
+    ['zoomPhoto', 'Zoom to Photo', 'Scan'],
+    ['clearPhoto', 'Remove Photo', 'X'],
+    toolItem(11, 'Orbit', 'Orbit'),
+    toolItem(12, 'Pan', 'Hand'),
+    toolItem(13, 'Zoom', 'ZoomIn'),
+    ['lens', 'Field of View…', 'Camera'],
+    ['nav:Zoom Window', 'Zoom Window', 'Scan', 'Shift Z'],
+    ['fit', 'Zoom Extents', 'Maximize', 'F'],
+    ['focus', 'Fit Selection', 'Focus'],
+    ['nav:Align View', 'Align View to Face', 'Frame'],
+    ['position', 'Position Camera…', 'Camera'],
+    ['nav:Walk', 'Walk', 'Footprints'],
+    ['nav:Look Around', 'Look Around', 'Eye'],
+    ['angles', 'Camera Angle…', 'Settings2'],
+  ],
+  Standard: standards,
+  Draw: [
+    toolItem(1, 'Line', 'Pencil'),
+    toolItem(17, 'Freehand', 'Pencil'),
+    toolItem(21, 'Arc from Center', 'Spline'),
+    toolItem(14, '2-Point Arc', 'Spline'),
+    toolItem(24, '3-Point Arc', 'Spline'),
+    toolItem(22, 'Pie', 'Circle'),
+    toolItem(2, 'Rectangle', 'RectangleHorizontal'),
+    toolItem(19, 'Rotated Rectangle', 'RectangleHorizontal'),
+    toolItem(3, 'Circle', 'Circle'),
+    toolItem(15, 'Polygon', 'Pentagon'),
+    ['box', 'Box by dimensions…', 'Box'],
+    ['cylinder', 'Cylinder by dimensions…', 'Circle'],
+    ['faces', 'Create faces from edges', 'SquareDashed'],
+  ],
   View: [
+    ['Grid', 'Grid', 'Grid3X3'],
+    ['Axes', 'Axes', 'Axis3D'],
+    ['Edges', 'Edges', 'Box'],
+    ['Shadows', 'Shadows', 'Sun'],
     ['fit', 'Zoom extents', 'Maximize', 'F'],
     ['focus', 'Fit selection', 'Scan'],
     ['Projection', 'Camera views…', 'Box'],
@@ -203,16 +266,45 @@ const menus: Record<string, MenuItem[]> = {
     ['save', 'OpenForm project', 'Save'],
   ],
   Tools: [
+    toolItem(0, 'Select', 'MousePointer2'),
+    toolItem(18, 'Lasso', 'Lasso'),
+    toolItem(23, 'Tag · Assign to active layer', 'Layers'),
+    toolItem(9, 'Eraser', 'Eraser'),
+    toolItem(8, 'Paint Bucket', 'PaintBucket'),
+    toolItem(5, 'Move', 'Move'),
+    toolItem(6, 'Rotate', 'RotateCw'),
+    toolItem(7, 'Scale', 'Scaling'),
+    ['flip', 'Flip…', 'FlipHorizontal'],
+    toolItem(4, 'Push/Pull', 'Push'),
+    ['offset', 'Offset…', 'Proportions', 'Shift F'],
+    ['follow', 'Follow Me · Follow path', 'Spline'],
+    ['walls', 'Offset walls…', 'Square'],
+    toolItem(10, 'Tape Measure', 'Ruler'),
+    toolItem(20, 'Protractor', 'RotateCw'),
+    toolItem(16, 'Dimensions', 'MoveHorizontal'),
+    ['text', 'Text…', 'Pencil', 'Shift T'],
+    ['text3d', '3D Text…', 'Cuboid'],
+    ['axesSetup', 'Axes…', 'Axis3D'],
+    toolItem(26, 'Interact', 'MousePointerClick'),
+    ['travel', 'Set travel…', 'Move'],
+    ['Sandbox', 'Sandbox…', 'Grid3X3'],
+    ['section', 'Section Plane…', 'Layers'],
     ...(desktop ? ([['inspect', 'Inspect solid…', 'Scan']] as MenuItem[]) : []),
     ['box', 'Box by dimensions…', 'Box'],
     ['cylinder', 'Cylinder by dimensions…', 'Circle'],
     ['faces', 'Create faces from edges', 'SquareDashed'],
     ['Profiles', 'Profile tools…', 'Layers'],
+    ['shell', 'Outer Shell', 'Box'],
     ['Solids', 'Solid tools…', 'Blend'],
     ['rotate3d', 'Rotate around axis…', 'Move3D'],
     ['array', 'Linear array…', 'Layers'],
     ['custom', 'Custom color…', 'Palette'],
     ['shortcuts', 'All shortcuts', 'Keyboard'],
+  ],
+  Sandbox: [
+    ['terrain', 'From scratch…', 'Grid3X3'],
+    ['brush', 'Sculpt terrain…', 'Move3D'],
+    ['stamp', 'Stamp level pad…', 'Square'],
   ],
   Profiles: [
     ['follow', 'Follow path', 'Spline'],
@@ -224,12 +316,11 @@ const menus: Record<string, MenuItem[]> = {
     ['add', 'Union', 'Group'],
     ['subtract', 'Subtract from first', 'Blend'],
     ['intersect', 'Intersection', 'Component'],
+    ['trim', 'Trim first and keep cutter', 'Proportions'],
+    ['split', 'Split overlapping pair', 'Layers'],
+    ['shell', 'Outer Shell', 'Box'],
   ],
-  Projection: [
-    ['Parallel', 'Parallel projection', 'Box'],
-    ['Perspective', 'Perspective', 'Cuboid'],
-    ...views.map((s): MenuItem => ['view:' + s, s, 'Frame']),
-  ],
+  Projection: [...projections, ['lens', 'Field of View…', 'Camera'], ...standards],
   Scenes: [],
   Style: ['Shaded', 'Monochrome', 'X-ray'].map((s) => ['style:' + s, s, 'Box']),
   Spacing: [0, 0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1].map((n) => [
@@ -250,12 +341,17 @@ function menu(name: string, origin: DOMRect) {
   if (name === 'File' && window.innerWidth <= 720)
     entries = [
       ...entries,
-      ...['Edit', 'View', 'Tools', 'Help'].map((key): MenuItem => [key, key, 'ChevronRight']),
+      ...['Edit', 'View', 'Camera', 'Draw', 'Tools', 'Help'].map((key): MenuItem => [
+        key,
+        key,
+        'ChevronRight',
+      ]),
     ]
+  popup.classList.toggle('toolMenu', name === 'Tools')
   popup.innerHTML = entries
     .map(
       ([cmd, label, svg, key]) =>
-        `<button data-action="${cmd}">${icon(svg || '', 16)}${label}<kbd>${key || ''}</kbd></button>`,
+        `<button data-action="${cmd}">${icon(cmd === v.projection ? 'Check' : svg || '', 16)}${label}<kbd>${key || ''}</kbd></button>`,
     )
     .join('')
   popup.hidden = false
@@ -313,6 +409,138 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
     case 'rename':
       promptFor('Rename model', ed.doc.title, (s) => ed.edit(() => (ed.doc.title = s)))
       return
+    case 'axesSetup': {
+      const [x, y, z] = ed.doc.axes?.origin ?? [0, 0, 0]
+      ask(
+        'Drawing axes',
+        `<label>Origin X, Y, Z<input value="${x}, ${z}, ${y}" required></label><label>Rotation about vertical (°)<input type="number" step="any" required value="${ed.doc.axes?.angle ?? 0}"></label><p>Sets the horizontal drawing plane, snap grid and arrow locks. Properties stay in world coordinates.</p><button type="button" id="resetAxes">Reset to world axes</button>`,
+        'Apply',
+        ([origin, a]) => {
+          const [x, z, y] = origin.split(',').map(lengthInMeters)
+          if (y === undefined) throw Error('Provide X, Y, Z')
+          v.axes.visible = true
+          ed.edit(() => {
+            ed.doc.axes = { origin: [x, y, z], angle: Number(a) }
+          })
+        },
+      )
+      $('resetAxes').onclick = () => {
+        ed.edit(() => delete ed.doc.axes)
+        modal.close()
+      }
+      return
+    }
+    case 'terrain':
+      promptFor('Terrain width, depth, grid spacing', '12, 10, 0.5', (s) => {
+        const [w, d, step] = s.split(',').map(lengthInMeters)
+        const spec = terrain(w, d, step)
+        ed.setTool('Select')
+        ed.edit(() => {
+          ed.ids = [ed.add({ ...spec, finish: '#97ab76' }).id]
+        })
+        v.history.push(v.state())
+        v.frameView('Iso', ed.ids)
+        ed.refresh()
+      })
+      return
+    case 'stamp':
+    case 'brush':
+      ask(
+        op === 'stamp' ? 'Stamp level pad' : 'Sculpt terrain',
+        `<label>Radius<input required value="2 m"></label><label>${op === 'stamp' ? 'Pad elevation' : 'Rise per click'}<input required value="0.5 m"></label>`,
+        'Use brush',
+        ([r, h]) => {
+          const radius = lengthInMeters(r)
+          if (radius <= 0) throw Error('Enter a positive radius')
+          ed.brush = { radius, rise: lengthInMeters(h), stamp: op === 'stamp' }
+          ed.setTool('Sculpt')
+        },
+      )
+      return
+    case 'travel':
+      if (!selected.length) {
+        notice('Select a part to give it an action')
+        return
+      }
+      promptFor('Toggle travel X, Y, Z', '0, 300 mm, 0', (raw) => {
+        const [x, z, y] = raw.split(',').map(lengthInMeters)
+        if (y === undefined) throw Error('Provide three offsets')
+        ed.edit(() => selected.forEach((p) => (p.travel = x || y || z ? [x, y, z] : undefined)))
+        ed.setTool('Interact')
+      })
+      return
+    case 'text':
+      promptFor('Text label', ed.caption, (s) => {
+        ed.caption = s
+        ed.setTool('Text')
+      })
+      return
+    case 'text3d':
+      ask(
+        '3D text',
+        '<label>Text<input value="OpenForm" maxlength="64" required></label><label>Capital height<input value="200 mm" required></label><label>Extrusion depth<input value="20 mm" required></label><label>Baseline origin X, Y, Z<input value="0, 0, 0" required></label><p>Creates an upright mesh from Latin outlines. Use Move and Rotate to place the sign.</p>',
+        'Create',
+        ([text, height, depth, origin]) => {
+          const spec = lettering(text, lengthInMeters(height), lengthInMeters(depth))
+          const [x, z, y] = origin.split(',').map(lengthInMeters)
+          if (y === undefined) throw Error('Provide X, Y, Z')
+          ed.setTool('Select')
+          ed.edit(() => {
+            ed.ids = [ed.add({ ...spec, x: spec.x! + x, y: spec.y! + y, z: spec.z! + z }).id]
+          })
+          v.history.push(v.state())
+          v.frameView('Front', ed.ids)
+          ed.refresh()
+        },
+      )
+      return
+    case 'flip': {
+      if (!selected.length) {
+        notice('Select parts to mirror')
+        return
+      }
+      ask(
+        'Flip selection',
+        '<label>Mirror across center along<select><option>X</option><option>Y</option><option>Z</option></select></label><p>Mirrored parts become unique. Primitive face overrides reset to the base finish.</p>',
+        'Flip',
+        ([axis]) => {
+          const bounds = new T.Box3()
+          for (const part of selected) bounds.expandByObject(v.objects.get(part.id)!, true)
+          ed.edit(() =>
+            flip(ed.doc, selected, bounds.getCenter(new T.Vector3()), 'XZY'.indexOf(axis)),
+          )
+        },
+      )
+      return
+    }
+    case 'offset': {
+      if (selected.length !== 1) {
+        notice('Select a rectangle, polygon or circle')
+        return
+      }
+      const base = selected[0]
+      promptFor('Offset distance · negative for inset', '-100 mm', (raw) => {
+        const value = lengthInMeters(raw)
+        const snap = ed.snapshot()
+        void offsetProfile(base, value)
+          .then((specs) => {
+            if (ed.snapshot() !== snap) throw Error('Model changed during offset')
+            ed.edit(() => {
+              ed.ids = specs.map(
+                (s) =>
+                  addPart(ed.doc, {
+                    ...s,
+                    ...membership(pathOf(base)),
+                    layer: base.layer,
+                    finish: ed.finish,
+                  }).id,
+              )
+            })
+          })
+          .catch(notice)
+      })
+      return
+    }
     case 'follow':
       ed.edit(() => {
         const path = ed.selected.find((p) => p.kind === 'line')
@@ -592,22 +820,88 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
       return
     }
     case 'add':
+    case 'shell':
+    case 'trim':
+    case 'split':
     case 'subtract':
     case 'intersect':
       void ed.boolean(op)
       return
+    case 'matchPhoto':
+      photo.open()
+      return
+    case 'editPhoto':
+      photo.edit()
+      return
+    case 'zoomPhoto':
+      photo.reset()
+      return
+    case 'clearPhoto':
+      photo.clear()
+      return
+    case 'previous':
+    case 'next': {
+      ed.setTool('Select')
+      const state = v.history.step(v.state(), op === 'next')
+      if (state) v.restore(state)
+      else notice('No more camera views in this direction')
+      ed.refresh()
+      return
+    }
+    case 'nav':
+      ed.setNavigation(arg as NavigationTool)
+      return
+    case 'position':
+      promptFor('Eye height above surface', ed.eyeHeight + ' m', (s) => {
+        const height = lengthInMeters(s)
+        if (height < 0) throw Error('Use a positive camera height')
+        ed.eyeHeight = height
+        ed.setNavigation('Position Camera')
+      })
+      return
+    case 'lens':
+      promptFor('Vertical field of view', v.fov + '°', (s) => {
+        const angle = Number(s.replace(/°$/, ''))
+        if (!(angle >= 5 && angle <= 120)) throw Error('Enter 5° to 120°')
+        v.history.push(v.state())
+        v.lens(angle)
+        ed.refresh()
+      })
+      return
+    case 'angles': {
+      const dir = v.camera.position.clone().sub(v.controls.target).normalize()
+      const deg = (a: number) => Math.round((a * 1800) / Math.PI) / 10
+      ask(
+        'Camera angle',
+        `<label>Azimuth from front (°)<input type="number" step="any" required value="${deg(Math.atan2(dir.x, dir.z))}"></label><label>Elevation (°)<input type="number" step="any" min="-90" max="90" required value="${deg(Math.asin(dir.y))}"></label><p>Positive azimuth moves toward the right side. The view will fit the visible model.</p>`,
+        'Apply',
+        ([a, b]) => {
+          const az = (Number(a) * Math.PI) / 180,
+            el = (Number(b) * Math.PI) / 180
+          v.history.push(v.state())
+          v.frameView(
+            undefined,
+            undefined,
+            new T.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)),
+          )
+          ed.refresh()
+        },
+      )
+      return
+    }
     case 'fit':
-      v.frameView()
-      return
     case 'focus':
-      v.frameView(undefined, ed.ids)
-      return
     case 'view':
-      v.frameView(arg)
+      v.history.push(v.state())
+      v.frameView(op === 'view' ? arg : undefined, op === 'focus' ? ed.ids : undefined)
+      ed.refresh()
       return
     case 'Parallel':
     case 'Perspective':
-      v.perspective(op === 'Perspective')
+    case 'TwoPoint':
+      v.history.push(v.state())
+      v.project(op)
+      if (op === 'TwoPoint') v.frameView()
       break
     case 'panel':
       content.classList.toggle('closed')
@@ -619,10 +913,7 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
           const views = (ed.doc.views ??= [])
           const scene = {
             name,
-            eye: v.camera.position.toArray(),
-            target: v.controls.target.toArray(),
-            zoom: v.camera.zoom,
-            perspective: v.camera instanceof T.PerspectiveCamera,
+            ...v.state(),
             hidden: ed.doc.layers.filter((l) => l.hidden).map((l) => l.name),
           }
           const old = views.findIndex((s) => s.name === name)
@@ -635,12 +926,8 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
       const scene = ed.doc.views![i]
       ed.edit(() => {
         ed.doc.layers.forEach((l) => (l.hidden = scene.hidden.includes(l.name)))
-        v.perspective(scene.perspective)
-        v.controls.target.fromArray(scene.target)
-        v.camera.position.fromArray(scene.eye)
-        v.camera.zoom = scene.zoom
-        v.camera.updateProjectionMatrix()
-        v.controls.update()
+        v.history.push(v.state())
+        v.restore(scene)
       })
       return
     }
@@ -679,6 +966,24 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
       const remove = () => ed.edit(() => ed.doc.dimensions!.splice(i, 1))
       if (ed.tool === 'Eraser') {
         remove()
+        return
+      }
+      if (mark.caption) {
+        ask(
+          'Text label',
+          `<label>Text<input required maxlength="100" value="${esc(mark.caption)}"></label><label>Horizontal offset (px)<input type="number" min="-4096" max="4096" required value="${mark.dx}"></label><label>Vertical offset (px)<input type="number" min="-4096" max="4096" required value="${mark.offset}"></label><button type="button" id="deleteNote">Remove label</button>`,
+          'Apply',
+          ([s, x, y]) =>
+            ed.edit(() => {
+              mark.caption = s
+              mark.dx = Number(x)
+              mark.offset = Number(y)
+            }),
+        )
+        $('deleteNote').onclick = () => {
+          modal.close()
+          remove()
+        }
         return
       }
       ask(
@@ -916,6 +1221,14 @@ window.addEventListener('keydown', (e) => {
     return
   }
   const key = e.key.toUpperCase()
+  if (
+    (e.altKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) ||
+    (e.shiftKey && key === 'Z' && !e.ctrlKey && !e.metaKey)
+  ) {
+    e.preventDefault()
+    command(key === 'Z' ? 'nav:Zoom Window' : e.key === 'ArrowLeft' ? 'previous' : 'next')
+    return
+  }
   if (e.ctrlKey || e.metaKey) {
     const action: Record<string, string> = {
       K: 'commands',
@@ -939,7 +1252,7 @@ window.addEventListener('keydown', (e) => {
       popup.hidden = true
       return
     }
-    if (ed.scope.length && ed.tool === 'Select') {
+    if (!ed.nav && ed.scope.length && ed.tool === 'Select') {
       ed.exitGroup()
       return
     }
@@ -952,8 +1265,24 @@ window.addEventListener('keydown', (e) => {
     command('delete')
     return
   }
+  if (e.shiftKey && ['I', 'B'].includes(key)) {
+    e.preventDefault()
+    if (key === 'I') ed.setTool('Interact')
+    else command('brush')
+    return
+  }
+  if (e.shiftKey && key === 'T') {
+    e.preventDefault()
+    command('text')
+    return
+  }
+  if (e.shiftKey && e.code === 'Space') {
+    e.preventDefault()
+    ed.setTool('Lasso')
+    return
+  }
   if (key === 'F') {
-    command('fit')
+    command(e.shiftKey ? 'offset' : 'fit')
     return
   }
   if (key === '?') {
@@ -978,7 +1307,13 @@ function showCommands() {
       .map(([cmd, name, svg, key]) => ({ cmd, name, svg, key, group })),
   )
   tools.forEach((name, i) =>
-    all.push({ name, cmd: 'tool:' + i, svg: 'MousePointerClick', key: keys[i], group: 'Tools' }),
+    all.push({
+      name,
+      cmd: name === 'Text' ? 'text' : 'tool:' + i,
+      svg: 'MousePointerClick',
+      key: keys[i],
+      group: 'Tools',
+    }),
   )
   modal.innerHTML =
     '<h2>Find a command</h2><input id="query" placeholder="Search tools and commands" aria-label="Search tools and commands"><div id="command-list"></div>'

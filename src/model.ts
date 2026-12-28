@@ -10,6 +10,8 @@ export type Part = {
   group?: number
   parents?: number[]
   component?: number
+  terrain?: boolean
+  travel?: [number, number, number]
   x: number
   y: number
   z: number
@@ -27,15 +29,25 @@ type SavedView = {
   target: number[]
   zoom: number
   perspective: boolean
+  fov?: number
+  twoPoint?: boolean
   hidden: string[]
 }
 export type Anchor = { part?: number; xyz: [number, number, number] }
 export const dimensionUnits = ['m', 'cm', 'mm', 'in', 'ft-in'] as const
 export type DimensionUnit = (typeof dimensionUnits)[number]
-export type Dimension = { start: Anchor; end: Anchor; offset: number; unit: DimensionUnit }
+export type Dimension = {
+  caption?: string
+  dx?: number
+  start: Anchor
+  end: Anchor
+  offset: number
+  unit: DimensionUnit
+}
 export type Project = {
   dimensions?: Dimension[]
   version: 1
+  axes?: { origin: [number, number, number]; angle: number }
   views?: SavedView[]
   title: string
   layers: { name: string; hidden: boolean }[]
@@ -169,6 +181,14 @@ export function parseProject(raw: string): Project {
     doc.parts.length > 10000
   )
     fail()
+  if (
+    doc.axes !== undefined &&
+    (!Array.isArray(doc.axes?.origin) ||
+      doc.axes.origin.length !== 3 ||
+      !doc.axes.origin.every(num) ||
+      !num(doc.axes.angle))
+  )
+    fail()
   if (doc.views !== undefined) {
     if (!Array.isArray(doc.views) || doc.views.length > 100) fail()
     for (const v of doc.views) {
@@ -178,6 +198,8 @@ export function parseProject(raw: string): Project {
         !num(v.zoom) ||
         v.zoom <= 0 ||
         typeof v.perspective !== 'boolean' ||
+        (v.fov !== undefined && (!num(v.fov) || v.fov < 5 || v.fov > 120)) ||
+        (v.twoPoint !== undefined && typeof v.twoPoint !== 'boolean') ||
         !Array.isArray(v.hidden) ||
         !v.hidden.every(label)
       )
@@ -231,6 +253,12 @@ export function parseProject(raw: string): Project {
       )
         fail()
     }
+    if (p.terrain !== undefined && (p.kind !== 'mesh' || typeof p.terrain !== 'boolean')) fail()
+    if (
+      p.travel !== undefined &&
+      (!Array.isArray(p.travel) || p.travel.length !== 3 || !p.travel.every(num))
+    )
+      fail()
     if (p.component !== undefined && (!Number.isSafeInteger(p.component) || p.component < 1)) fail()
     if (p.group !== undefined && (!Number.isSafeInteger(p.group) || p.group < 1)) fail()
     if (
@@ -262,6 +290,11 @@ export function parseProject(raw: string): Project {
     if (!Array.isArray(doc.dimensions) || doc.dimensions.length > 2000) fail()
     for (const mark of doc.dimensions) {
       if (!dimensionUnits.includes(mark?.unit) || !num(mark.offset) || Math.abs(mark.offset) > 4096)
+        fail()
+      if (
+        mark.caption !== undefined &&
+        (!label(mark.caption) || !num(mark.dx) || Math.abs(mark.dx) > 4096)
+      )
         fail()
       for (const anchor of [mark.start, mark.end]) {
         if (!Array.isArray(anchor?.xyz) || anchor.xyz.length !== 3 || !anchor.xyz.every(num)) fail()

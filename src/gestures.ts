@@ -1,3 +1,5 @@
+import { sculpt } from './terrain'
+import { contains, rotatedCorners, angleBetween, circularPoints, throughThree } from './sketch'
 import { pathOf } from './groups'
 import { anchor, perpendicular, formatDistance } from './dimensions'
 import type { Anchor } from './model'
@@ -38,9 +40,18 @@ export function gestures(ed: Editor) {
     px: number
     py: number
   }
+  const lasso = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  lasso.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none'
+  v.host.append(lasso)
+  let stroke: Point[] = []
   let centered = false
   let lock: T.Vector3 | undefined
-  const axisName = (axis: T.Vector3) => (axis.x ? 'X' : axis.y ? 'Z' : 'Y')
+  const axisName = (axis: T.Vector3) =>
+    Math.abs(axis.clone().applyQuaternion(v.axes.quaternion.clone().invert()).x) > 0.99
+      ? 'X'
+      : axis.y
+        ? 'Z'
+        : 'Y'
   const indicator = document.createElement('div')
   indicator.id = 'constraint'
   v.host.append(indicator)
@@ -70,6 +81,7 @@ export function gestures(ed: Editor) {
     } else if (ed.tool === 'Line' && d.points.length > 1) normal.copy(prev)
     if (d.points.length === 1 || ed.tool === 'Line') {
       const q = new T.Quaternion().setFromUnitVectors(up, normal)
+      if (normal.y > 0.99999) q.multiply(v.axes.quaternion)
       d.points = d.points.map(([x, z]) => {
         const p = new V(x, 0, z).applyQuaternion(d.q).applyQuaternion(q.clone().invert())
         return [p.x, p.z]
@@ -89,6 +101,8 @@ export function gestures(ed: Editor) {
     preview = undefined
     tag.textContent = ''
     marquee.style.display = 'none'
+    lasso.replaceChildren()
+    stroke = []
     v.render()
   }
   function reset() {
@@ -122,18 +136,36 @@ export function gestures(ed: Editor) {
   c.addEventListener('pointerleave', () => (marker.hidden = true))
   function workNormal(hit: Hit) {
     if (hit) return normalOf(hit)
-    if (Math.abs(v.ray.ray.direction.y) > 0.0001) return up.clone()
-    const dir = v.ray.ray.direction
+    const dir = v.camera.getWorldDirection(new V())
+    if (Math.abs(dir.y) > 0.0001) return up.clone()
     return Math.abs(dir.x) > Math.abs(dir.z)
       ? new V(-Math.sign(dir.x), 0, 0)
       : new V(0, 0, -Math.sign(dir.z))
   }
   const drawing = () =>
-    ['Rectangle', 'Line', 'Circle', 'Measure', 'Dimension', 'Arc', 'Polygon'].includes(ed.tool)
+    [
+      'Rectangle',
+      'Line',
+      'Circle',
+      'Measure',
+      'Dimension',
+      'Arc',
+      'Polygon',
+      'Freehand',
+      'Rotated Rectangle',
+      'Protractor',
+      'Center Arc',
+      'Pie',
+      '3-Point Arc',
+    ].includes(ed.tool)
   function point(hit: Hit, plane?: T.Plane) {
     const p = plane
       ? v.ray.ray.intersectPlane(plane, new V())
-      : (hit?.point.clone() ?? v.ray.ray.intersectPlane(new T.Plane(workNormal(hit), 0), new V()))
+      : (hit?.point.clone() ??
+        v.ray.ray.intersectPlane(
+          new T.Plane().setFromNormalAndCoplanarPoint(workNormal(hit), v.axes.position),
+          new V(),
+        ))
     if (!p) return
     if (
       plane &&
@@ -188,7 +220,10 @@ export function gestures(ed: Editor) {
         }
       }
     }
-    const snapped = new V(ed.grid(p.x), ed.grid(p.y), ed.grid(p.z))
+    const local = p.clone().sub(v.axes.position).applyQuaternion(v.axes.quaternion.clone().invert())
+    const snapped = new V(ed.grid(local.x), ed.grid(local.y), ed.grid(local.z))
+      .applyQuaternion(v.axes.quaternion)
+      .add(v.axes.position)
     if (plane) plane.projectPoint(snapped, snapped)
     else if (hit)
       new T.Plane().setFromNormalAndCoplanarPoint(normalOf(hit), p).projectPoint(snapped, snapped)
@@ -272,6 +307,60 @@ export function gestures(ed: Editor) {
       }
     })
   }
+  function sketchPart(d: Draft, points: Point[], closed: boolean) {
+    const p = shape(d, 1, 1)
+    Object.assign(p, footprint(points, closed), {
+      finish: closed ? ed.finish : graphite,
+      name: ed.tool,
+    })
+    place(p, position(p).applyQuaternion(d.q).add(d.base))
+    return p
+  }
+  const threeClicks = () =>
+    ['Rotated Rectangle', 'Protractor', 'Center Arc', 'Pie', '3-Point Arc'].includes(ed.tool)
+  function finishSketch(d: Draft, point: Point, commit: boolean, exact?: number) {
+    if (!d.chord) {
+      const len = Math.hypot(...point)
+      if (len < 1e-6) return
+      measure.value = round(len) + ' m'
+      show(sketchPart(d, [[0, 0], point], false))
+      if (commit) d.chord = point
+      return
+    }
+    const first = d.chord
+    const angle = exact === undefined ? angleBetween(first, point) : (exact * Math.PI) / 180
+    const degrees = round((angle * 180) / Math.PI)
+    measure.value = degrees + '°'
+    if (ed.tool === 'Protractor') {
+      show(sketchPart(d, [first, [0, 0], point], false))
+      if (commit) {
+        reset()
+        notice('Angle  ' + Math.abs(degrees) + '°')
+      }
+      return
+    }
+    let path: Point[]
+    const closed = ed.tool === 'Rotated Rectangle' || ed.tool === 'Pie'
+    if (ed.tool === 'Rotated Rectangle') {
+      const width =
+        exact ?? ed.grid((first[0] * point[1] - first[1] * point[0]) / Math.hypot(...first))
+      measure.value = round(width) + ' m'
+      if (!width) return
+      path = rotatedCorners(first, width)
+    } else if (ed.tool === '3-Point Arc') {
+      path = throughThree(first, point)
+      if (commit && path.length === 3) {
+        notice('Choose three non-collinear points')
+        return
+      }
+    } else {
+      if (!angle || Math.abs(degrees) >= 360) return
+      path = circularPoints(first, angle, closed)
+    }
+    const part = sketchPart(d, path, closed)
+    if (commit) create(part)
+    else show(part)
+  }
   function draw(d: Draft, end: T.Vector3, commit: boolean) {
     if (ed.tool === 'Measure') {
       const length = d.base.distanceTo(end)
@@ -293,6 +382,25 @@ export function gestures(ed: Editor) {
     const a = end.clone().sub(d.base).applyQuaternion(d.q.clone().invert())
     const x = round(a.x),
       z = round(a.z)
+    if (threeClicks()) {
+      finishSketch(d, [x, z], commit)
+      return
+    }
+    if (ed.tool === 'Freehand') {
+      const last = d.points.at(-1)!
+      if (Math.hypot(x - last[0], z - last[1]) * v.scale > 3 && d.points.length < 1000)
+        d.points.push([x, z])
+      if (d.points.length < 2) {
+        if (commit) reset()
+        return
+      }
+      const closed = commit && d.points.length > 3 && Math.hypot(x, z) * v.scale < 12
+      if (closed) d.points.pop()
+      const part = sketchPart(d, d.points, closed)
+      if (commit) create(part)
+      else show(part)
+      return
+    }
     if (ed.tool === 'Arc') {
       if (!d.chord) {
         if (commit && Math.hypot(x, z) > 0) d.chord = [x, z]
@@ -372,6 +480,18 @@ export function gestures(ed: Editor) {
   function exact(d: Draft, raw: string, replace = false) {
     if (ed.tool === 'Dimension' || ed.tool === 'Measure')
       throw Error('Pick the endpoints in the viewport')
+    if (threeClicks()) {
+      if (!d.chord || ed.tool === '3-Point Arc') {
+        const [x, z] = raw.split(',').map(lengthInMeters)
+        finishSketch(d, [x, z ?? 0], true)
+      } else {
+        const n =
+          ed.tool === 'Rotated Rectangle' ? lengthInMeters(raw) : Number(raw.replace(/°$/, ''))
+        if (!Number.isFinite(n)) throw Error('Enter an angle in degrees')
+        finishSketch(d, [0, 0], true, n)
+      }
+      return
+    }
     const values = raw.split(',').map(lengthInMeters)
     const [a, b, h] = values
     if (ed.tool === 'Arc') {
@@ -435,8 +555,50 @@ export function gestures(ed: Editor) {
       } else ed.select(p, e.shiftKey, e.altKey)
       return
     }
+    if (ed.tool === 'Text') {
+      const a = point(hit)
+      if (!a || !ed.caption) return
+      const start = anchor(a, p)
+      const xy = v.screen(a)
+      v.showAnnotations = true
+      ed.edit(() => {
+        ;(ed.doc.dimensions ??= []).push({
+          start,
+          end: structuredClone(start),
+          unit: 'm',
+          caption: ed.caption,
+          dx: xy.x > v.width * 0.6 ? -65 : 65,
+          offset: xy.y < 100 ? 60 : -60,
+        })
+      })
+      ed.setTool('Select')
+      return
+    }
     if (!drawing() && !p) {
       notice('Click a visible object')
+      return
+    }
+    if (ed.tool === 'Interact') {
+      if (!p?.travel) {
+        notice('Select this part and use Tools → Set travel first')
+        return
+      }
+      ed.edit(() => {
+        const delta = new V(...p.travel!)
+        place(p, position(p).add(delta))
+        p.travel = delta.negate().toArray()
+      })
+      return
+    }
+    if (ed.tool === 'Sculpt') {
+      const { radius, rise, stamp } = ed.brush
+      ed.edit(() => sculpt(p!, hit!.point, radius, e.shiftKey && !stamp ? -rise : rise, stamp))
+      return
+    }
+    if (ed.tool === 'Tag') {
+      ed.edit(() => {
+        p!.layer = ed.layer
+      })
       return
     }
     if (ed.tool === 'Eraser') {
@@ -468,6 +630,7 @@ export function gestures(ed: Editor) {
     const normal = workNormal(hit)
     if (ed.tool === 'Push/Pull' && normal.dot(v.ray.ray.direction) > 0) normal.negate()
     const q = new T.Quaternion().setFromUnitVectors(up, normal)
+    if (normal.y > 0.99999) q.multiply(v.axes.quaternion)
     if (!drawing() && p) {
       if (ed.tool === 'Push/Pull') {
         if (!p.h && p.kind !== 'mesh') normal.copy(up).applyQuaternion(orient(p))
@@ -630,6 +793,10 @@ export function gestures(ed: Editor) {
         down = undefined
         return
       }
+      if (ed.tool === 'Lasso') {
+        stroke = [[e.offsetX, e.offsetY]]
+        return
+      }
       if (ed.tool !== 'Select') start(e)
     } catch (err) {
       ed.cancel()
@@ -644,6 +811,9 @@ export function gestures(ed: Editor) {
         tag.textContent = measure.value
         tag.style.left = Math.min(e.offsetX + 16, v.width - 130) + 'px'
         tag.style.top = Math.max(5, e.offsetY - 32) + 'px'
+      } else if (down && ed.tool === 'Lasso') {
+        if (stroke.length < 2000) stroke.push([e.offsetX, e.offsetY])
+        lasso.innerHTML = `<polygon stroke="#b65a08" stroke-dasharray="5 3" fill="#ffb94833" points="${stroke.map((p) => p.join(',')).join(' ')}"/>`
       } else if (drawing()) point(v.pointer(e))
       else if (down && ed.tool === 'Select') {
         const x = down.offsetX,
@@ -663,18 +833,26 @@ export function gestures(ed: Editor) {
   })
   c.addEventListener('pointerup', (e) => {
     if (!down || e.button !== 0) return
-    const drag = Math.hypot(e.offsetX - down.offsetX, e.offsetY - down.offsetY) > 5
+    const drag =
+      (ed.tool === 'Lasso' && stroke.length >= 3) ||
+      Math.hypot(e.offsetX - down.offsetX, e.offsetY - down.offsetY) > 5
     try {
-      if (ed.tool === 'Select') {
+      if (ed.tool === 'Select' || ed.tool === 'Lasso') {
         if (drag) {
           const bounds = new T.Box2().setFromPoints([
             new T.Vector2(down.offsetX, down.offsetY),
             new T.Vector2(e.offsetX, e.offsetY),
           ])
           const ids = e.shiftKey ? [...ed.ids] : []
-          for (const [id, o] of v.objects)
-            if (bounds.containsPoint(v.screen(new T.Box3().setFromObject(o).getCenter(new V()))))
+          for (const [id, o] of v.objects) {
+            const center = v.screen(new T.Box3().setFromObject(o).getCenter(new V()))
+            if (
+              ed.tool === 'Lasso'
+                ? contains(stroke, center.x, center.y)
+                : bounds.containsPoint(center)
+            )
               ids.push(id)
+          }
           const picked = new Set(ids)
           const groups = new Set(
             ed.visible
@@ -688,9 +866,9 @@ export function gestures(ed: Editor) {
             }
           ed.ids = [...picked]
           ed.update()
-        } else start(e)
+        } else if (ed.tool === 'Select') start(e)
         clear()
-      } else if (draft && drag) advance(e, true)
+      } else if (draft && (drag || ed.tool === 'Freehand')) advance(e, true)
     } catch (err) {
       ed.cancel()
       notice(err)
@@ -698,7 +876,8 @@ export function gestures(ed: Editor) {
     down = undefined
   })
   c.addEventListener('dblclick', (e) => {
-    if (ed.tool === 'Select' && e.button === 0 && ed.editableGroup !== undefined) ed.enterGroup()
+    if (!ed.nav && ed.tool === 'Select' && e.button === 0 && ed.editableGroup !== undefined)
+      ed.enterGroup()
   })
   c.addEventListener('pointercancel', () => ed.cancel())
   window.addEventListener('keydown', (e) => {
@@ -709,6 +888,7 @@ export function gestures(ed: Editor) {
       e.repeat
     )
       return
+    if (e.altKey) return
     if (e.key === 'Control' && ed.tool === 'Rectangle') {
       centered = !centered
       if (draft) draft.centered = centered
@@ -729,6 +909,7 @@ export function gestures(ed: Editor) {
             : e.key === 'ArrowUp'
               ? up.clone()
               : undefined
+      if (next) next.applyQuaternion(v.axes.quaternion)
       if (next && lock?.equals(next)) next = undefined
       if (draft && drawing() && constrain(draft, next) === false) {
         notice('The line must stay in the current sketch plane')

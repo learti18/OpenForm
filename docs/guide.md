@@ -18,12 +18,26 @@ The dimensions are the 1,800 mm width, 460 mm case depth and 580 mm case height 
 
 1. Create a new model. Choose **Tools → Box by dimensions**. Enter `5 m, 4 m, 3 m` and leave the base center at `0, 0, 0`. Press **Create**.
 2. With the box selected, choose **Tools → Profile tools → Offset walls**. Enter `200 mm` thickness and `3 m` height. You now have a hollow perimeter with a 4.6 m by 3.6 m interior.
-3. Click the front face of the view cube or choose **Parallel → Front** below the canvas. Press **C** and click near the wall center. Type `600mm` and press Enter. A circular profile appears on the wall.
+3. Click the front face of the view cube or choose **Camera → Standard Views → Front**. Press **C** and click near the wall center. Type `600mm` and press Enter. A circular profile appears on the wall.
 4. Press **P**. Click inside the circle, enter `-250mm` and press Enter. This cuts through the near wall. Orbit to inspect the opening. A positive dimension builds an outward projection as a separate part.
 5. Click **View → Camera views → Home**. Press Space, then click the wall and a material. Use **Export → Section drawing** at Z = 1.5 m to get an SVG floor plan. The drawing contains the geometry crossing the plane, drawn at 1:100 when printed at its natural size.
 6. Press **Ctrl+S** to keep the editable model. Use GLB for sharing the appearance, or STL for a mesh in millimeters.
 
 ![A 5 m by 4 m wall ring with a circular opening](room.png)
+
+## Set the view
+
+**Camera → Standard Views** offers the six principal directions, Iso, three more upper corners and a low perspective angle. To make a drawing with equal scales on all three axes, select **Parallel Projection**, then **Iso**. For a building elevation, select Parallel and Front. In Perspective, **Field of View** changes the vertical lens angle between 5° and 120°. **Camera Angle** sets azimuth and elevation directly.
+
+**Two-Point Perspective** keeps the verticals parallel. It levels the lens and fits the model. Orbit around the vertical axis or pan to compose the image. Choose Perspective to unlock pitch. Selecting a standard direction while in two-point mode returns to Perspective.
+
+Use **Shift+Z** to drag a zoom rectangle, **F** to fit, and **Alt+Left** or **Alt+Right** to step through camera history. **Align View to Face** looks along the picked normal and fits the part. **Position Camera** asks for eye height above the point you click. Drag to look around. **Walk** uses W, A, S, D or arrows to move and Q or E for height. There is no collision detection. Press Escape to return to selection. **View → Saved views** stores the lens and projection with the camera.
+
+### Match a photograph
+
+Choose **Camera → Match New Photo** and pick a local JPEG, PNG or WebP. Use a centered lens and an image with a level horizon. Tilt up or down is fine. Choose two edges that run parallel along the same wall in real life. Click both ends of each edge. Repeat for the wall perpendicular to the first. Use long edges such as roof and foundation lines. The first pair is the model's X direction. Press **Match** and use Pan and Zoom to align the model's origin and scale.
+
+**Edit Matched Photo** lets you undo marked points. **Zoom to Photo** fits the original direction again. **Remove Photo** restores the grid and axes. The photo is a temporary underlay. It is omitted from project files, camera bookmarks and PNG exports. A changed viewport aspect ratio can require recalibration. Lens distortion, camera roll and cropped images can lead to an incorrect match.
 
 ## Draw and edit
 
@@ -54,6 +68,15 @@ The dimensions are the 1,800 mm width, 460 mm case depth and 580 mm case height 
 The ground uses X and Y, with Z for height. The base center anchors each part. Drawing on a surface uses its local axes. In a blank front or side view, the origin plane faces the camera. The magnet toggles snapping. Change the step in the status bar or choose **Off**. Watch for endpoint and midpoint indicators.
 
 Lengths default to meters. Examples include `1.2`, `1200 mm`, `120 cm`, `4 ft`, `48 in`, `4'` and `48"`. Use a decimal point, one unit per value, and commas between dimensions. The display rounds to 0.00001 m. For precise starts, use the numeric box or cylinder dialog. Position can also be set after creation in **Properties**.
+
+### Menu tools
+
+- **Draw** includes freehand strokes, rotated rectangles, circular sectors and three arc methods. For a rotated rectangle, define an edge then set its perpendicular width. A center arc or pie takes a center, a starting radius and a sweep in degrees. Use the three-point arc for start, through and end points.
+- **Tools → Lasso** selects the object centers you enclose. **Tag** assigns a clicked object to the active drawing layer. **Axes** sets a new horizontal plane, origin and grid rotation. Enter inspection coordinates in world space.
+- **Offset** adds a profile above the current box, circle or polygon. Enter a negative distance for an inset. **Flip** mirrors selected parts about the selection center. It makes components unique and clears per-face overrides on primitives. **Solid tools** include Trim, Split and Outer Shell. Split expects two overlapping parts with volume remaining on each side.
+- **Protractor** measures an angle on the current plane. **Text** attaches a label to a clicked point. Click its label to edit text and offsets. **3D Text** creates a mesh using the bundled Latin outlines. Recreate the mesh to change its wording.
+- **Set travel** gives each selected part an independent offset. Use **Interact** to toggle a part between its two positions. To remove travel, set all three values to zero.
+- **Sandbox → From scratch** builds an open terrain mesh. Sculpt raises a smooth patch around a picked point. Hold Shift to lower it. Stamp makes a level pad with a blended edge. The surface has no enclosed volume.
 
 ### Attached dimensions
 

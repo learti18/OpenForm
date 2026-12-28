@@ -1,3 +1,4 @@
+import type { NavigationTool } from './navigation'
 import { inside, pathOf, lastGroupId, copyMembership, membership, commonScope } from './groups'
 import { desktop, native } from './native'
 import {
@@ -36,6 +37,17 @@ export const tools = [
   'Arc',
   'Polygon',
   'Dimension',
+  'Freehand',
+  'Lasso',
+  'Rotated Rectangle',
+  'Protractor',
+  'Center Arc',
+  'Pie',
+  'Tag',
+  '3-Point Arc',
+  'Text',
+  'Interact',
+  'Sculpt',
 ] as const
 export type Tool = (typeof tools)[number]
 export const keys = [
@@ -56,6 +68,17 @@ export const keys = [
   'A',
   'G',
   'D',
+  'J',
+  'Shift Space',
+  'U',
+  'V',
+  'K',
+  'I',
+  'Y',
+  'N',
+  'Shift T',
+  'Shift I',
+  'Shift B',
 ]
 let timer = 0
 export function notice(message: unknown) {
@@ -81,6 +104,28 @@ export class Editor {
   layer = this.doc.layers[0].name
   finish = white
   tool: Tool = 'Select'
+  nav?: NavigationTool
+  clearPhoto = () => {}
+  stopNavigation = () => {}
+  caption = ''
+  brush = { radius: 2, rise: 0.5, stamp: false }
+  eyeHeight = 1.65
+  walkSpeed = 1.5
+  setNavigation(mode: NavigationTool) {
+    this.setTool('Select')
+    this.nav = mode
+    if ((mode === 'Walk' || mode === 'Look Around') && this.view.projection !== 'Perspective') {
+      this.view.history.push(this.view.state())
+      this.view.project('Perspective')
+    }
+    this.view.canvas.style.cursor =
+      mode === 'Zoom Window'
+        ? 'zoom-in'
+        : mode === 'Walk' || mode === 'Look Around'
+          ? 'grab'
+          : 'crosshair'
+    this.refresh()
+  }
   spacing = 0.1
   saved = true
   refresh = () => {}
@@ -228,6 +273,7 @@ export class Editor {
     }
   }
   load(doc: Project) {
+    this.clearPhoto()
     this.cancel()
     if (desktop) void native('detach').catch(notice)
     const before = this.snapshot()
@@ -235,9 +281,12 @@ export class Editor {
     this.history.doc = doc
     this.layer = doc.layers[0].name
     this.ids = []
-    this.tool = 'Select'
+    this.setTool('Select')
     this.view.section = undefined
     this.commit(before, false)
+    this.view.history.clear()
+    this.view.project('Perspective')
+    this.view.lens(35)
     this.view.frameView('Home')
   }
   start(blank = true) {
@@ -266,6 +315,8 @@ export class Editor {
     this.update()
   }
   setTool(t: Tool) {
+    this.stopNavigation()
+    this.nav = undefined
     this.cancel()
     this.tool = t
     this.view.controls.mouseButtons.LEFT =
@@ -364,12 +415,18 @@ export class Editor {
       notice(e)
     }
   }
-  async boolean(op: 'add' | 'subtract' | 'intersect') {
+  async boolean(op: 'add' | 'subtract' | 'intersect' | 'shell' | 'trim' | 'split') {
     this.cancel()
     const before = this.snapshot()
     const parts = this.selected
     try {
-      const spec = await combine(parts, op)
+      if ((op === 'trim' || op === 'split') && parts.length !== 2)
+        throw Error('Select a target first, then one cutter')
+      const spec = await combine(parts, op === 'trim' || op === 'split' ? 'subtract' : op)
+      const extra =
+        op === 'split'
+          ? [await combine(parts, 'intersect'), await combine([parts[1], parts[0]], 'subtract')]
+          : []
       if (
         before !== this.snapshot() ||
         parts.some((p, i) => this.ids[i] !== p.id) ||
@@ -377,8 +434,19 @@ export class Editor {
       )
         throw Error('Selection changed. Try the operation again.')
       this.edit(() => {
+        if (op === 'trim') this.ids = [parts[0].id]
         this.remove()
         this.ids = [
+          ...extra.map(
+            (piece, i) =>
+              addPart(this.doc, {
+                ...piece,
+                ...membership(commonScope(parts)),
+                name: i ? 'Cutter remainder' : 'Shared volume',
+                layer: parts[i].layer,
+                finish: parts[i].finish,
+              }).id,
+          ),
           addPart(this.doc, {
             ...spec,
             ...membership(commonScope(parts)),

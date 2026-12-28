@@ -4,7 +4,7 @@ import { fromTriangles, worldGeometry } from './geometry'
 import type { Part } from './model'
 
 let kernel: ReturnType<typeof init> | undefined
-export async function combine(parts: Part[], op: 'add' | 'subtract' | 'intersect') {
+export async function combine(parts: Part[], op: 'add' | 'subtract' | 'intersect' | 'shell') {
   if (parts.length < 2 || parts.some((p) => p.h === 0 || p.kind === 'line'))
     throw Error('Select two or more closed solids. Select the target first.')
   kernel ??= init({ locateFile: () => wasm }).then((m) => {
@@ -30,11 +30,22 @@ export async function combine(parts: Part[], op: 'add' | 'subtract' | 'intersect
       if (solid.status() !== 'NoError') throw Error('The input must be a closed solid without gaps')
       return solid
     })
-    const result = solids.reduce((a, b) => {
-      const next = a[op](b)
+    let result = solids.reduce((a, b) => {
+      const next = a[op === 'shell' ? 'add' : op](b)
       owned.push(next)
       return next
     })
+    if (op === 'shell') {
+      const pieces = result.decompose()
+      owned.push(...pieces)
+      const outside = pieces.filter((piece) => piece.volume() > 0)
+      if (!outside.length) throw Error('No closed exterior found')
+      result = outside.reduce((a, b) => {
+        const merged = a.add(b)
+        owned.push(merged)
+        return merged
+      })
+    }
     if (result.isEmpty()) throw Error('This operation leaves no volume')
     const mesh = result.getMesh()
     const data = new Float32Array(mesh.triVerts.length * 3)
@@ -119,5 +130,44 @@ export async function sweep(p: Part, op: ProfileOp, a: number, b: number, c: num
     return fromTriangles(data)
   } finally {
     owned.reverse().forEach((o) => o.delete())
+  }
+}
+
+import { footprint } from './model'
+export async function offsetProfile(p: Part, distance: number) {
+  const points = outline(p)
+  if (!distance) throw Error('Use a nonzero offset')
+  if (
+    points.reduce((sum, [x, y], i) => {
+      const [a, b] = points[(i + 1) % points.length]
+      return sum + x * b - y * a
+    }, 0) < 0
+  )
+    points.reverse()
+  kernel ??= init({ locateFile: () => wasm }).then((m) => {
+    m.setup()
+    return m
+  })
+  const m = await kernel
+  const input = new m.CrossSection(points)
+  try {
+    const result = input.offset(distance, 'Miter', 5)
+    try {
+      const paths = result.toPolygons()
+      if (!paths.length) throw Error('The offset erased the entire profile')
+      return paths.map((path) => {
+        const profile = footprint(
+          path.map(([x, z]) => [x, -z]),
+          true,
+        )
+        const q = orient(p)
+        const origin = new Vector3(profile.x, p.h, profile.z).applyQuaternion(q).add(position(p))
+        return { ...profile, name: 'Offset', q: q.toArray(), x: origin.x, y: origin.y, z: origin.z }
+      })
+    } finally {
+      result.delete()
+    }
+  } finally {
+    input.delete()
   }
 }

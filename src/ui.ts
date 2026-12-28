@@ -1,4 +1,12 @@
 import {
+  Camera,
+  ArrowLeft,
+  ArrowRight,
+  Footprints,
+  Focus,
+  Lasso,
+  FlipHorizontal,
+  Proportions,
   MoveHorizontal,
   Pentagon,
   Spline,
@@ -70,6 +78,14 @@ import { palette, round, glass, type Part } from './model'
 import { metrics } from './geometry'
 
 const icons = {
+  Camera,
+  ArrowLeft,
+  ArrowRight,
+  Footprints,
+  Focus,
+  Lasso,
+  FlipHorizontal,
+  Proportions,
   MoveHorizontal,
   Pentagon,
   Spline,
@@ -176,6 +192,14 @@ const toolIcons = [
   'Spline',
   'Pentagon',
   'MoveHorizontal',
+  'Pencil',
+  'Lasso',
+  'RectangleHorizontal',
+  'RotateCw',
+  'Spline',
+  'Circle',
+  'Layers',
+  'Spline',
 ]
 const hints = [
   'Shift toggles. Ctrl adds. Ctrl+Shift removes. Drag to select multiple objects.',
@@ -195,6 +219,17 @@ const hints = [
   'Pick two endpoints, then set the bulge with a click or signed distance.',
   'Pick the center. Set a radius or type radius, sides. Default is six sides.',
   'Pick two points, then click to place the label. Click a label to edit it.',
+  'Drag a continuous stroke. Finish near the start for a face.',
+  'Drag around object centers to select. Shift adds to the selection.',
+  'Pick the first edge, then set the perpendicular width or type a distance.',
+  'Pick the angle vertex, a reference point and the second direction.',
+  'Pick a center and start point, then set a sweep. Type degrees for precision.',
+  'Pick a center and radius, then set the sector angle.',
+  'Click a part to assign it to the active layer.',
+  'Click the start, a point on the arc, then its end.',
+  'Click a point to attach the text. Click a label to edit its position.',
+  'Click a configured part to toggle its travel. Set travel in Tools.',
+  'Click terrain to apply the brush. Hold Shift to reverse a rise or fall.',
 ]
 export const folded = new Set<string>(),
   expanded = new Set<string>()
@@ -203,7 +238,7 @@ export function setFilter(s: string) {
   filter = s
 }
 export function setup() {
-  $('menus').innerHTML = ['File', 'Edit', 'View', 'Tools', 'Help']
+  $('menus').innerHTML = ['File', 'Edit', 'View', 'Camera', 'Draw', 'Tools', 'Help']
     .map((m) => `<button data-action="${m}">${m}</button>`)
     .join('')
   $('actions').innerHTML =
@@ -242,7 +277,7 @@ function properties(ed: Editor) {
       ]) +
       fields(p, [['Rotation (°)', 'angle']]) +
       (stats
-        ? `<div class="metrics">${round(stats.area)} m² area${p.h ? ' · ' + round(stats.volume) + ' m³ volume' : ''}</div>`
+        ? `<div class="metrics">${round(stats.area)} m² area${p.h && !p.terrain ? ' · ' + round(stats.volume) + ' m³ volume' : ''}</div>`
         : '')
   } else
     info = `<b>${items.length} objects selected</b><div class="fields"><button data-action="group">Group</button><button data-action="ungroup">Ungroup</button><button data-action="Solids">Solids ${icon('ChevronDown', 13)}</button></div>`
@@ -314,18 +349,29 @@ export function refresh(ed: Editor) {
       tools[i] + ' (' + keys[i] + ')',
       toolIcons[i],
       i > 10 ? 19 : 20,
-      ed.tool === tools[i] ? 'active' : '',
+      !ed.nav && ed.tool === tools[i] ? 'active' : '',
     ).replace('</button>', i < 11 || i >= 14 ? `<span>${tools[i]}</span></button>` : '</button>')
   $('tools').innerHTML = [0, 1, 2, 3, 14, 15, 4, 5, 6, 7, 8, 9, 10, 16]
     .map((i) => ([1, 4, 8, 10].includes(i) ? '<i></i>' : '') + tool(i))
     .join('')
   $('camera').innerHTML =
+    btn('previous', 'Previous view (Alt + Left)', 'ArrowLeft', 17, 'historyButton') +
+    btn('next', 'Next view (Alt + Right)', 'ArrowRight', 17, 'historyButton') +
+    '<i class="historyButton"></i>' +
     tool(11) +
     tool(12) +
     tool(13) +
+    btn(
+      'nav:Zoom Window',
+      'Zoom window (Shift Z)',
+      'Scan',
+      18,
+      ed.nav === 'Zoom Window' ? 'active' : 'windowZoom',
+    ) +
     btn('fit', 'Zoom extents (F)', 'Maximize', 18) +
     '<i></i>' +
-    btn('view:Home', 'Home view', 'House', 18)
+    btn('view:Home', 'Home view', 'House', 18) +
+    btn('view:Iso', 'Isometric direction', 'Box', 18)
   $('scope').innerHTML = ed.scope.length
     ? `<button data-action="exitGroup:0">Model</button>` +
       ed.scope
@@ -337,7 +383,7 @@ export function refresh(ed: Editor) {
       btn('exitGroup', 'Close group (Esc)', 'X', 15)
     : ''
   $('viewMode').innerHTML =
-    `<button id="projection" data-action="Projection">${icon('Box', 16)}${'isPerspectiveCamera' in v.camera ? 'Perspective' : 'Parallel'}${icon('ChevronDown', 13)}</button><button data-action="Style">${icon('Cuboid', 16)}${v.style}${icon('ChevronDown', 13)}</button>`
+    `<button id="projection" data-action="Projection">${icon('Box', 16)}${v.projection === 'TwoPoint' ? 'Two-point' : v.projection}${icon('ChevronDown', 13)}</button><button data-action="Style">${icon('Cuboid', 16)}${v.style}${icon('ChevronDown', 13)}</button>`
   $('rename').innerHTML = `<span>${esc(ed.doc.title)}</span>${icon('ChevronDown', 14)}`
   document.title = ed.doc.title + ' — OpenForm'
   $('saved').innerHTML = icon(ed.saved ? 'Check' : 'CircleHelp', 16)
@@ -348,6 +394,16 @@ export function refresh(ed: Editor) {
   $<HTMLButtonElement>('redo').disabled = !ed.history.canRedo
   $('hint').innerHTML =
     `<b>${ed.tool}</b><span class="clip">${hints[tools.indexOf(ed.tool)]}</span>`
+  if (ed.nav) {
+    const help = {
+      'Zoom Window': 'Drag a rectangle around the area to enlarge.',
+      'Align View': 'Click a face to look straight at it.',
+      'Position Camera': 'Click a surface to place the camera above it.',
+      'Look Around': 'Drag to turn your head. Esc exits.',
+      Walk: 'Drag to look. WASD or arrows to walk. Q and E change height. Esc exits.',
+    }
+    $('hint').innerHTML = `<b>${ed.nav}</b><span class="clip">${help[ed.nav]}</span>`
+  }
   $('snap').innerHTML =
     btn('snap', 'Toggle snapping', 'Magnet', 16, ed.spacing ? 'enabled' : '') +
     `<button data-action="Spacing">${ed.spacing ? ed.spacing + ' m' : 'Off'} ${icon('ChevronDown', 13)}</button>`

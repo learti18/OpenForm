@@ -8,16 +8,16 @@ import { surface } from './finishes'
 import { glass, type Part, type Project } from './model'
 
 const V = T.Vector3
-const directions: Record<string, number[]> = {
-  Home: [0.66, 0.51, 1],
-  Front: [0, 0, 1],
-  Right: [1, 0, 0],
-  Back: [0, 0, -1],
-  Left: [-1, 0, 0],
-  Top: [0, 1, 0.00001],
-  Bottom: [0, -1, 0.00001],
-}
-export const views = Object.keys(directions)
+import {
+  directions,
+  views,
+  FrustumFit,
+  tangent,
+  type Projection,
+  type CameraState,
+  ViewHistory,
+} from './camera'
+export { views }
 type Renderable = T.Mesh | T.Line
 export function release(object: T.Object3D) {
   object.removeFromParent()
@@ -67,12 +67,12 @@ export class View {
   sun = new T.DirectionalLight(0xfff6e6, 2.06)
   renderer = new T.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true })
   canvas = this.renderer.domElement
-  camera: T.OrthographicCamera | T.PerspectiveCamera = new T.OrthographicCamera(
-    -1,
+  fov = 35
+  history = new ViewHistory()
+  camera: T.OrthographicCamera | T.PerspectiveCamera = new T.PerspectiveCamera(
+    this.fov,
     1,
-    1,
-    -1,
-    0.01,
+    0.001,
     20000,
   )
   controls: OrbitControls
@@ -82,7 +82,7 @@ export class View {
   private frame = 0
   private floor = new T.Mesh(
     new T.PlaneGeometry(500, 500),
-    new T.ShadowMaterial({ color: 0x455062, opacity: 0.21 }),
+    new T.ShadowMaterial({ color: 0x455062, opacity: 0.21, depthWrite: false }),
   )
   scope: number[] = []
   dimensions = false
@@ -125,16 +125,34 @@ export class View {
       this.grid,
       this.floor,
     )
-    for (const [size, count, opacity] of [
-      [160, 160, 0.145],
-      [160, 32, 0.12],
-    ]) {
-      const grid = new T.GridHelper(size, count, 0x8d8b7c, 0x8d8b7c)
-      grid.material.transparent = true
-      grid.material.opacity = opacity
-      grid.material.depthWrite = false
-      this.grid.add(grid)
-    }
+    // A derivative-filtered grid fades before the horizon instead of
+    // aliasing into a solid band when viewed at a shallow angle.
+    const plane = new T.Mesh(
+      new T.PlaneGeometry(2000, 2000, 80, 80),
+      new T.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        side: T.DoubleSide,
+        vertexShader: `varying vec2 uvWorld;
+        void main(){
+          uvWorld=position.xy;
+          gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+        }`,
+        fragmentShader: `varying vec2 uvWorld;
+        float gridStroke(vec2 p){
+          vec2 stepSize=max(fwidth(p),vec2(0.00001));
+          vec2 dist=abs(fract(p-0.5)-0.5)/stepSize;
+          vec2 a=(1.-smoothstep(vec2(0.),vec2(1.),dist))*(1.-smoothstep(vec2(.035),vec2(.32),stepSize));
+          return max(a.x,a.y);
+        }
+        void main(){
+          float alpha=.155*gridStroke(uvWorld)+.095*gridStroke(uvWorld/5.);
+          gl_FragColor=vec4(0.48,0.46,0.38,alpha);
+        }`,
+      }),
+    )
+    plane.rotation.x = -Math.PI / 2
+    this.grid.add(plane)
     for (const [v, color] of [
       [new V(1, 0, 0), 0xe47068],
       [new V(0, 0, -1), 0x62ad7c],
@@ -160,6 +178,29 @@ export class View {
     this.controls.zoomToCursor = true
     this.controls.minZoom = 0.001
     this.controls.maxZoom = 1000
+    this.controls.rotateSpeed = 0.64
+    this.controls.minDistance = 0.005
+    let before: CameraState | undefined
+    let lastWheel = 0
+    this.controls.addEventListener('start', () => {
+      before = this.state()
+    })
+    this.controls.addEventListener('end', () => {
+      const now = performance.now()
+      if (before && JSON.stringify(before) !== JSON.stringify(this.state())) {
+        if (!this.wheeling || now - lastWheel > 300) this.history.push(before)
+        lastWheel = this.wheeling ? now : 0
+      }
+      before = undefined
+    })
+    this.canvas.addEventListener(
+      'wheel',
+      () => {
+        this.wheeling = true
+        queueMicrotask(() => (this.wheeling = false))
+      },
+      { capture: true },
+    )
     this.controls.addEventListener('change', this.render)
     this.controls.update()
     this.resize()
@@ -189,33 +230,96 @@ export class View {
     this.renderer.setSize(this.width, this.height)
     this.render()
   }
-  perspective(enabled: boolean) {
-    if (enabled === this.camera instanceof T.PerspectiveCamera) return
-    const old = this.camera,
-      scale = this.scale
-    this.camera = enabled
-      ? new T.PerspectiveCamera(36, 1, 0.01, 20000)
-      : new T.OrthographicCamera(-1, 1, 1, -1, 0.01, 20000)
-    this.camera.position
-      .copy(old.position)
-      .sub(this.controls.target)
-      .setLength(
+  private wheeling = false
+  get projection(): Projection {
+    return this.camera instanceof T.OrthographicCamera
+      ? 'Parallel'
+      : this.controls.minPolarAngle === Math.PI / 2
+        ? 'TwoPoint'
+        : 'Perspective'
+  }
+  state(): CameraState {
+    return {
+      eye: this.camera.position.toArray(),
+      target: this.controls.target.toArray(),
+      perspective: this.projection !== 'Parallel',
+      twoPoint: this.projection === 'TwoPoint',
+      zoom: this.camera.zoom,
+      fov: this.fov,
+    }
+  }
+  restore(state: CameraState) {
+    this.fov = state.fov ?? 35
+    this.project(state.twoPoint ? 'TwoPoint' : state.perspective ? 'Perspective' : 'Parallel')
+    this.controls.target.fromArray(state.target)
+    this.camera.position.fromArray(state.eye)
+    if (this.camera instanceof T.PerspectiveCamera) this.camera.fov = this.fov
+    this.camera.zoom = state.zoom
+    this.camera.updateProjectionMatrix()
+    this.controls.update()
+    this.render()
+  }
+  project(mode: Projection) {
+    const enabled = mode !== 'Parallel'
+    const scale = this.scale
+    const dir = this.camera.position.clone().sub(this.controls.target)
+    if (mode === 'TwoPoint') {
+      const distance = dir.length()
+      dir.y = 0
+      if (dir.length() < distance * 0.001) dir.set(0.66, 0, 1)
+      dir.setLength(distance)
+    }
+    this.controls.minPolarAngle = mode === 'TwoPoint' ? Math.PI / 2 : 0
+    this.controls.maxPolarAngle = mode === 'TwoPoint' ? Math.PI / 2 : Math.PI
+    if (enabled !== this.camera instanceof T.PerspectiveCamera) {
+      this.camera = enabled
+        ? new T.PerspectiveCamera(this.fov, 1, 0.001, 20000)
+        : new T.OrthographicCamera(-1, 1, 1, -1, 0.001, 20000)
+      dir.setLength(
         enabled
-          ? this.height / (2 * scale * Math.tan(Math.PI / 10))
+          ? this.height / (2 * scale * tangent(this.fov))
           : Math.max(40, (2 * this.width) / scale),
       )
-      .add(this.controls.target)
-    if (!enabled) this.camera.zoom = scale / 50
-    this.controls.object = this.camera
+      if (!enabled) this.camera.zoom = scale / 50
+      this.controls.object = this.camera
+    }
+    this.camera.position.copy(dir).add(this.controls.target)
     this.resize()
     this.controls.update()
     this.render()
   }
-  frameView(view?: string, ids?: number[]) {
+  lens(degrees: number) {
+    if (!(degrees >= 5 && degrees <= 120)) throw Error('Enter a field of view from 5° to 120°')
+    if (this.projection === 'Parallel') this.project('Perspective')
+    this.fov = degrees
+    if (this.camera instanceof T.PerspectiveCamera) this.camera.fov = degrees
+    this.camera.updateProjectionMatrix()
+    this.render()
+  }
+  zoomRegion(x: number, y: number, w: number, h: number) {
+    if (w < 4 || h < 4) return
+    this.history.push(this.state())
+    const zoom = Math.min(this.width / w, this.height / h)
+    const offset = new V(
+      (x + w / 2 - this.width / 2) / this.scale,
+      (this.height / 2 - y - h / 2) / this.scale,
+      0,
+    ).applyQuaternion(this.camera.quaternion)
+    this.controls.target.add(offset)
+    this.camera.position.add(offset)
+    if (this.camera instanceof T.OrthographicCamera)
+      this.camera.zoom = Math.min(1000, this.camera.zoom * zoom)
+    else this.camera.position.lerp(this.controls.target, 1 - 1 / zoom)
+    this.camera.updateProjectionMatrix()
+    this.controls.update()
+    this.render()
+  }
+  frameView(view?: string, ids?: number[], direction?: T.Vector3) {
+    if ((view || direction) && this.projection === 'TwoPoint') this.project('Perspective')
     const target = this.controls.target
-    const dir = view
-      ? new V().fromArray(directions[view])
-      : this.camera.position.clone().sub(target)
+    const dir =
+      direction?.clone() ??
+      (view ? new V().fromArray(directions[view]) : this.camera.position.clone().sub(target))
     const objects = ids?.length ? ids.map((id) => this.objects.get(id)!) : [this.models]
     const b = new T.Box3()
     objects.forEach((o) => b.expandByObject(o, true))
@@ -227,39 +331,60 @@ export class View {
     const projected = new T.Box3()
     this.camera.updateMatrixWorld()
     const inv = this.camera.matrixWorldInverse
+    const fit = new FrustumFit(this.width, this.height, this.fov)
+    const depth = this.controls.getDistance()
     for (const o of objects)
       o.traverse((mesh) => {
         if (!(mesh instanceof T.Mesh || mesh instanceof T.Line) || !mesh.userData.id) return
         const matrix = new T.Matrix4().multiplyMatrices(inv, mesh.matrixWorld)
         const attr = mesh.geometry.getAttribute('position')
         const v = new V()
-        for (let i = 0; i < attr.count; i++)
-          projected.expandByPoint(v.fromBufferAttribute(attr, i).applyMatrix4(matrix))
+        for (let i = 0; i < attr.count; i++) {
+          v.fromBufferAttribute(attr, i).applyMatrix4(matrix)
+          v.z += depth
+          projected.expandByPoint(v)
+          fit.include(v)
+        }
       })
-    if (projected.isEmpty()) projected.copy(b).applyMatrix4(inv)
+    if (projected.isEmpty()) {
+      projected.copy(b).applyMatrix4(inv)
+      projected.min.z += depth
+      projected.max.z += depth
+      fit.include(new V(projected.min.x, projected.min.y, projected.max.z))
+      fit.include(projected.max)
+    }
     const center = projected.getCenter(new V())
     const ext = projected.getSize(new V())
     const k = Math.min(
       (this.width * 0.83) / Math.max(0.01, ext.x),
       ((this.height - 65) * 0.8) / Math.max(0.01, ext.y),
     )
+    const solution = fit.solve()
+    if (this.camera instanceof T.PerspectiveCamera) {
+      center.x = solution.x
+      center.y = solution.y
+    }
     const offset = new V(center.x, center.y, 0).applyQuaternion(this.camera.quaternion)
     target.add(offset)
     if (this.camera instanceof T.OrthographicCamera) this.camera.zoom = k / 50
     this.camera.position
       .copy(
         dir.setLength(
-          this.camera instanceof T.OrthographicCamera
-            ? Math.max(40, size * 2)
-            : this.height / (2 * k * Math.tan(Math.PI / 10)) + size * 0.24,
+          this.camera instanceof T.OrthographicCamera ? Math.max(40, size * 2) : solution.distance,
         ),
       )
       .add(target)
+    this.camera.far = Math.max(20000, 10 * size)
+    this.camera.near = Math.max(0.0001, Math.min(0.01, size * 0.00005))
     this.camera.updateProjectionMatrix()
     this.controls.update()
     this.render()
   }
   sync(doc: Project, selected: number[]) {
+    this.axes.position.fromArray(doc.axes?.origin ?? [0, 0, 0])
+    this.axes.rotation.y = ((doc.axes?.angle ?? 0) * Math.PI) / 180
+    this.grid.position.copy(this.axes.position)
+    this.grid.quaternion.copy(this.axes.quaternion)
     this.selected = doc.parts.filter((p) => selected.includes(p.id))
     const visible = new Set(doc.layers.filter((l) => !l.hidden).map((l) => l.name))
     this.marks = doc.dimensions ?? []
@@ -294,7 +419,7 @@ export class View {
         }
         if (active || (p.kind !== 'bush' && this.edges)) {
           const line = new T.LineSegments(
-            new T.EdgesGeometry(obj.geometry, 20),
+            new T.EdgesGeometry(obj.geometry, p.terrain ? 0 : 20),
             new T.LineBasicMaterial({
               color: active ? 0xe37c09 : 0x28323b,
               transparent: true,
@@ -446,7 +571,7 @@ export class View {
     }
     const dir = new V(0, 0, 1).applyQuaternion(this.camera.quaternion)
     let svg = ''
-    for (const name of views.slice(1)) {
+    for (const name of views.slice(1, 7)) {
       const n = new V().fromArray(directions[name])
       if (n.dot(dir) < 0.005) continue
       const a = Math.abs(n.y) > 0.9 ? new V(1, 0, 0) : up.clone().cross(n)

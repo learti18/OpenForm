@@ -543,3 +543,137 @@ test('nested groups isolate, add new members, duplicate and ungroup one level', 
   await page.reload()
   expect((await model(page)).parts[5]).toMatchObject({ parents: [2], group: 3 })
 })
+
+test('rotated rectangle, offset, lasso and flip work through the menus', async ({ page }) => {
+  await click(page, 'Projection')
+  await click(page, 'view:Top')
+  await click(page, 'Draw')
+  await click(page, 'tool:19')
+  await page.mouse.click(500, 430)
+  await enter(page, '3,4')
+  await enter(page, '2')
+  const [rect] = (await model(page)).parts
+  expect(rect.kind).toBe('path')
+  expect(rect.w).toBeCloseTo(4.6)
+  await click(page, 'Tools')
+  await click(page, 'offset')
+  await page.locator('dialog .primary').click()
+  await expect.poll(async () => (await model(page)).parts.length).toBe(2)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('f')
+  await click(page, 'Tools')
+  await click(page, 'tool:18')
+  await page.mouse.move(180, 190)
+  await page.mouse.down()
+  for (const [x, y] of [
+    [950, 190],
+    [950, 710],
+    [180, 710],
+    [180, 190],
+  ])
+    await page.mouse.move(x, y)
+  await page.mouse.up()
+  await expect(page.locator('#side')).toContainText('2 objects selected')
+  await click(page, 'Tools')
+  await click(page, 'flip')
+  await page.locator('dialog .primary').click()
+  expect((await model(page)).parts[0].points![0][0]).toBeCloseTo(-rect.points![0][0])
+})
+test('pie and freehand create editable geometry', async ({ page }) => {
+  await click(page, 'Projection')
+  await click(page, 'view:Top')
+  await click(page, 'Draw')
+  await click(page, 'tool:22')
+  await page.mouse.click(460, 350)
+  await enter(page, '2')
+  await enter(page, '90')
+  expect((await model(page)).parts[0]).toMatchObject({ kind: 'path', w: 2, d: 2 })
+  await page.keyboard.press('j')
+  await page.mouse.move(650, 600)
+  await page.mouse.down()
+  await page.mouse.move(780, 660, { steps: 8 })
+  await page.mouse.up()
+  expect((await model(page)).parts[1].kind).toBe('line')
+})
+
+test('3D lettering and editable text notes use local outlines and escape markup', async ({
+  page,
+}) => {
+  await click(page, 'Tools')
+  await click(page, 'text3d')
+  await page.locator('dialog input').first().fill('AB')
+  await page.locator('dialog .primary').click()
+  const [sign] = (await model(page)).parts
+  expect(sign.kind).toBe('mesh')
+  expect(sign.d).toBeCloseTo(0.02)
+  expect(sign.h).toBeCloseTo(0.2, 2)
+  await click(page, 'Tools')
+  await click(page, 'text')
+  await page.locator('dialog input').fill('A & B <sign>')
+  await page.locator('dialog .primary').click()
+  await page.mouse.click(600, 445)
+  const label = page.locator('#dimensions text')
+  await expect(label).toHaveText('A & B <sign>')
+  await label.click()
+  await page.locator('dialog input').first().fill('Entry')
+  await page.locator('dialog .primary').click()
+  await page.reload()
+  await expect(label).toHaveText('Entry')
+})
+
+test('split, trim and outer shell produce separate solid results', async ({ page }) => {
+  await box(page, '2,2,2')
+  await box(page, '2,2,2', '1,0,0')
+  for (const [op, n] of [
+    ['split', 3],
+    ['trim', 2],
+    ['shell', 1],
+  ] as const) {
+    await page.keyboard.press('Control+a')
+    await click(page, 'Solids')
+    await click(page, op)
+    await expect
+      .poll(async () => (await model(page)).parts.filter((p) => p.kind === 'mesh').length)
+      .toBe(op === 'trim' ? 1 : n)
+    expect((await model(page)).parts).toHaveLength(n)
+    await page.keyboard.press('Control+z')
+  }
+})
+
+test('terrain brush and travel are persistent, reversible actions', async ({ page }) => {
+  await click(page, 'Tools')
+  await click(page, 'Sandbox')
+  await click(page, 'terrain')
+  await page.locator('dialog .primary').click()
+  expect((await model(page)).parts[0].terrain).toBe(true)
+  await click(page, 'Tools')
+  await click(page, 'Sandbox')
+  await click(page, 'brush')
+  await page.locator('dialog .primary').click()
+  await page.mouse.click(609, 460)
+  expect((await model(page)).parts[0].h).toBeGreaterThan(0.4)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Control+a')
+  await click(page, 'Tools')
+  await click(page, 'travel')
+  await page.locator('dialog .primary').click()
+  await page.mouse.click(609, 460)
+  expect((await model(page)).parts[0].z).toBeCloseTo(0.3)
+  await page.mouse.click(609, 460)
+  expect((await model(page)).parts[0].z).toBeCloseTo(0)
+})
+test('custom horizontal axes change the drawing plane and rectangle orientation', async ({
+  page,
+}) => {
+  await click(page, 'Tools')
+  await click(page, 'axesSetup')
+  await page.locator('dialog input').first().fill('0,0,1.2')
+  await page.locator('dialog input').last().fill('30')
+  await page.locator('dialog .primary').click()
+  await page.keyboard.press('r')
+  await page.mouse.click(609, 460)
+  await enter(page, '2,1')
+  const [part] = (await model(page)).parts
+  expect(part.y).toBeCloseTo(1.2)
+  expect(part.q![1]).toBeCloseTo(Math.sin(Math.PI / 12))
+})
