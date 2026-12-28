@@ -14,8 +14,8 @@ The reference was SketchUp for Windows 25.0.571 using a new Simple Meters docume
 | Sweeps | Selected profile follows open planar paths with miter joints and a stable up axis | Nonplanar and closed paths, arbitrary section anchoring and collision resolution |
 | Selection and organization | Shift toggle, Ctrl add, Ctrl+Shift remove, arrays, layers, grouped selection, linked geometry and paint | Nested groups, editing in context, dynamic components, libraries, visibility inheritance |
 | Surface appearance | Swatches, custom colors, face painting, selection dimensions, shadows, X-ray and clipping | UV editing, imported texture maps, photographic environments, sun studies, style editor |
-| Documentation | Saved views, section SVG, quantity CSV, view PNG | Persistent leaders, annotations, text geometry, layout sheets, animation and dimension styles |
-| Interchange | OpenForm JSON, OBJ, GLB, STL, static DAE import. Windows supports ASCII DXF LINE and 3DFACE. | Native SKP and DWG, IFC/BIM, complete DXF entities, scene hierarchies, round-trip material fidelity |
+| Documentation | Attached linear dimensions with per-label units, saved views, section SVG, quantity CSV, annotated PNG | Angular and radial dimensions, text leaders, text geometry, layout sheets, animation and advanced dimension styles |
+| Interchange | OpenForm JSON, OBJ, GLB, STL, static DAE import. Windows supports ASCII DXF LINE and 3DFACE, plus CIRCLE, ARC and LWPOLYLINE import. | Native SKP and DWG, IFC/BIM, complete DXF entities, scene hierarchies, round-trip material fidelity |
 | Desktop | Windows x64 Rust host, model recovery, native file dialogs, solid inspection, portable and setup builds | Signed distribution, native macOS and Linux builds, extension SDK, large-scene budgets and accessibility audit |
 
 ## Acceptance examples
@@ -26,6 +26,7 @@ The reference was SketchUp for Windows 25.0.571 using a new Simple Meters docume
 - Sweep a 0.4 by 0.5 meter section around a 5 plus 2 meter right angle. Expect 1.4 cubic meters and exactly two adjacent triangles per undirected edge.
 - Paint one cap of an octagonal extrusion. Reopen the saved file and check that the opposite cap and side materials have not changed.
 - Import a centimeter-scale COLLADA scene with repeated nested instances and compare the measured extents. Never retrieve sidecar resources from the network.
+- Attach a dimension, double the width, change units, reopen, delete the host and undo. Check the label is restored.
 - Inspect a tetrahedron, reverse a triangle, add an extra triangle, and check orientation and non-manifold counts separately.
 
 See [browser workflows](../tests/browser/modeling.spec.ts), [unit tests](../tests/unit), [native mesh tests](../desktop/src/lib.rs), [DXF tests](../desktop/src/dxf.rs) and [desktop session tests](../desktop/src/main.rs).

@@ -27,7 +27,12 @@ type SavedView = {
   perspective: boolean
   hidden: string[]
 }
+export type Anchor = { part?: number; xyz: [number, number, number] }
+export const dimensionUnits = ['m', 'cm', 'mm', 'in', 'ft-in'] as const
+export type DimensionUnit = (typeof dimensionUnits)[number]
+export type Dimension = { start: Anchor; end: Anchor; offset: number; unit: DimensionUnit }
 export type Project = {
+  dimensions?: Dimension[]
   version: 1
   views?: SavedView[]
   title: string
@@ -78,10 +83,21 @@ export const round = (x: number) => Math.round(x * 100000) / 100000
 export const snap = (x: number, step: number) =>
   step ? round(Math.round(x / step) * step) : round(x)
 export function lengthInMeters(raw: string) {
-  const match = raw
-    .trim()
-    .toLowerCase()
-    .match(/^([+-]?(?:\d+\.?\d*|\.\d+))\s*(mm|cm|m|ft|in|'|")?$/)
+  const input = raw.trim().toLowerCase().replace(/[′’]/g, "'").replace(/[″”]/g, '"')
+  // Feet with a second inch field, or fractional inches with their own unit.
+  const compound = input.match(
+    /^([+-]?)(?:(\d+)\s*(?:'|ft)\s*-?\s*)?(?:(\d+)(?:\s+|-))?(\d+\/\d+|\d+(?:\.\d+)?)\s*(?:"|in)?$/,
+  )
+  if (compound && (compound[2] || (input.includes('/') && /(?:"|in)$/.test(input)))) {
+    const [, sign, feet, whole, inches] = compound
+    if (whole && !inches.includes('/')) throw Error('Use a fraction after whole inches')
+    const [n, d = 1] = inches.split('/').map(Number)
+    if (!d || !Number.isFinite(d)) throw Error('Use a positive fraction denominator')
+    const total = (Number(feet || 0) * 12 + Number(whole || 0) + n / d) * 0.0254
+    if (!Number.isFinite(total) || total > 10000) throw Error('Length must be within 10,000 m')
+    return round(sign === '-' ? -total : total)
+  }
+  const match = input.match(/^([+-]?(?:\d+\.?\d*|\.\d+))\s*(mm|cm|m|ft|in|'|")?$/)
   if (!match) throw Error('Use a length like 2.5 m, 8 ft or 30 cm')
   const factors: Record<string, number> = {
     mm: 0.001,
@@ -240,6 +256,21 @@ export function parseProject(raw: string): Project {
     ids.add(p.id)
   }
   if (vertices > 50000) fail()
+  if (doc.dimensions !== undefined) {
+    if (!Array.isArray(doc.dimensions) || doc.dimensions.length > 2000) fail()
+    for (const mark of doc.dimensions) {
+      if (!dimensionUnits.includes(mark?.unit) || !num(mark.offset) || Math.abs(mark.offset) > 4096)
+        fail()
+      for (const anchor of [mark.start, mark.end]) {
+        if (!Array.isArray(anchor?.xyz) || anchor.xyz.length !== 3 || !anchor.xyz.every(num)) fail()
+        if (
+          anchor.part !== undefined &&
+          (!ids.has(anchor.part) || anchor.xyz.some((n: number) => Math.abs(n) > 2))
+        )
+          fail()
+      }
+    }
+  }
   return doc
 }
 export class History {

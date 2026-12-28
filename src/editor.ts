@@ -34,6 +34,7 @@ export const tools = [
   'Zoom',
   'Arc',
   'Polygon',
+  'Dimension',
 ] as const
 export type Tool = (typeof tools)[number]
 export const keys = [
@@ -53,6 +54,7 @@ export const keys = [
   'Z',
   'A',
   'G',
+  'D',
 ]
 let timer = 0
 export function notice(message: unknown) {
@@ -155,6 +157,26 @@ export class Editor {
           Object.assign(p, { w, h, d, finish, triangles, points, faceFinishes })
         }
       }
+    }
+    if (syncLinks && this.doc.dimensions?.length) {
+      // Topology operations can reuse a removed part's numeric ID. Never silently reattach.
+      const next = new Map(this.doc.parts.map((p) => [p.id, p]))
+      const original: Project = JSON.parse(before)
+      const previous = new Map(original.parts.map((p) => [p.id, p]))
+      this.doc.dimensions = this.doc.dimensions.filter((m) =>
+        [m.start, m.end].every((a) => {
+          if (a.part === undefined) return true
+          const p = next.get(a.part),
+            old = previous.get(a.part)
+          return (
+            p &&
+            old &&
+            p.kind === old.kind &&
+            p.points?.length === old.points?.length &&
+            p.triangles?.length === old.triangles?.length
+          )
+        }),
+      )
     }
     try {
       parseProject(this.snapshot())

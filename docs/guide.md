@@ -49,6 +49,14 @@ The ground uses X and Y, with Z for height. The base center anchors each part. D
 
 Lengths default to meters. Examples include `1.2`, `1200 mm`, `120 cm`, `4 ft`, `48 in`, `4'` and `48"`. Use a decimal point, one unit per value, and commas between dimensions. The display rounds to 0.00001 m. For precise starts, use the numeric box or cylinder dialog. Position can also be set after creation in **Properties**.
 
+### Attached dimensions
+
+Press **D**. Pick two points on a part and click a third time to place the dimension line. Use endpoint snapping for exact corners. The number is the true three-dimensional distance. The label offset stays in screen pixels when zooming. Click the label to change units or the signed offset. Use the Eraser on a label to remove it. **View → Toggle dimension labels** hides the annotations for a clean image.
+
+A point on a part follows its local dimensions and orientation. Empty space creates a fixed world point. Hiding the host layer hides its labels. Deleting a host removes attached measurements. Undo restores them. Check dimensions again after a topology change since attachments use local coordinates and do not track individual mesh vertices.
+
+Length fields also accept architectural input such as `6' 2 1/2"`, `1-1/2in` or `3/4"`. Unmarked decimal lengths use meters. Feet-and-inches labels round to the nearest sixteenth of an inch.
+
 ### Axis constraints and sketch faces
 
 Right, Left and Up lock X, Y and Z respectively. Down releases the lock. For rectangles, circles and polygons the chosen axis is the normal to the drawing plane. For Line and Move it is the direction. Type one distance for a constrained line. The tool also accepts X, Y pairs from the first sketch point.
@@ -82,8 +90,8 @@ Start a blank document in OpenForm and choose **File → Open or import**. Choos
 | OBJ | Geometry in meters, Y up. Import reads mesh faces. Separate MTL files and textures are ignored. |
 | STL | Triangles in millimeters, Z up. OpenForm performs the conversion in both directions. |
 | GLB | Static mesh import and export in meters, Y up. Embed resources. Import uses base colors and discards texture maps and animation. |
-| DXF | Windows only. ASCII LINE and 3DFACE geometry. Export uses millimeters and Z up. Import groups triangles by layer, converts common declared units and assumes millimeters for unitless files. Blocks, curves, text, dimensions and other entities are skipped. |
-| PNG | Current WebGL canvas with transparent background. HTML controls and dimension overlays are excluded. |
+| DXF | Windows only. ASCII LINE and 3DFACE import and export. Import also reads CIRCLE, ARC and LWPOLYLINE, including elevation, orientation and curved segments. Circles and closed profiles become faces. Arcs and bulges become segmented paths. Export writes millimeters with Z up and flattens faces to triangles. Import groups triangles by layer, converts common declared units and assumes millimeters for unitless files. Blocks, text, paper space, widths and thickness are omitted. |
+| PNG | Current viewport with visible dimension labels. Editor controls are excluded. |
 | SVG | Section lines and overall measurements of visible parts, with a physical scale of 1:100. |
 | CSV | Visible part quantities grouped by layer, name, kind, finish and local dimensions in mm. Irregular parts use their bounding dimensions. |
 

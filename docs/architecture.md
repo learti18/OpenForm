@@ -36,3 +36,9 @@ Unit tests exercise validation, dimensions, transforms, volume, sections and CSV
 The Rust Windows host serves the built HTML from an embedded asset, restricts webview navigation to the application and resolves native calls through the event loop. See [desktop build and runtime notes](../desktop/README.md). The web edition uses localStorage and browser file downloads. The desktop edition uses a single recovery file.
 
 The topology module splits coplanar line segments at crossings and traverses directed edges to recover bounded regions. These become independent extrudable polygons. It does not maintain a global topology database. The path sweep uses miter planes in path coordinates. Optional faceFinishes store color overrides keyed by triangle index. New topology from a solid operation currently loses those overrides.
+
+## Measurements and DXF
+
+`src/dimensions.ts` handles normalized local anchors, camera projection and distance formatting. The project may store up to 2,000 dimensions. SVG markup contains only numeric geometry and validated unit strings. PNG export composites the SVG over a copy of the WebGL frame.
+
+The Rust DXF reader handles units, entity boundaries and grouped faces in `desktop/src/dxf.rs`. Its [profile reader](../desktop/src/dxf/profiles.rs) decodes [lightweight polyline](https://help.autodesk.com/cloudhelp/2024/ENU/AutoCAD-DXF/files/GUID-748FC305-F3F2-4F74-825A-61F04D757A50.htm) vertices, [bulges](https://help.autodesk.com/view/ACD/2026/ENU/?guid=GUID-0741E831-599E-4CBF-91E1-8ADBCFD6556D) and [arc fields](https://help.autodesk.com/view/ACD/2025/ENU/?guid=GUID-0B14D8F1-0EBA-44BF-9108-57D8CE614BC8). `src/dxf.ts` maps those planes into the editor using the [arbitrary axis algorithm](https://help.autodesk.com/cloudhelp/2025/ENU/AutoCAD-DXF/files/GUID-E19E5B42-0CC7-4EBA-B29F-5E1D595149EE.htm).

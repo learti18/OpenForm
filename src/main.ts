@@ -1,5 +1,6 @@
 import { desktop, native, openNativeFile, type Inspection } from './native'
-import { geometry, worldGeometry, fromTriangles } from './geometry'
+import { dxfParts, type DxfDrawing } from './dxf'
+import { geometry, worldGeometry } from './geometry'
 import './style.css'
 import { alongPath } from './sweep'
 import { stitch } from './topology'
@@ -9,7 +10,14 @@ import { sectionLines, sectionSvg, partsList } from './drawings'
 import * as T from 'three'
 import { Editor, $, measure, notice, tools, keys } from './editor'
 import { sweep, type ProfileOp } from './solids'
-import { parseProject, lengthInMeters, addPart, graphite, type Part } from './model'
+import {
+  dimensionUnits,
+  type DimensionUnit,
+  parseProject,
+  lengthInMeters,
+  addPart,
+  type Part,
+} from './model'
 import { gestures } from './gestures'
 import { setup, refresh, icon, esc, folded, expanded, filter, setFilter } from './ui'
 import { views } from './view'
@@ -54,10 +62,11 @@ if (desktop) {
             const data = ed.snapshot()
             await native('recover', { data })
             const restored = await native<string>('boot')
-            const dxf = await native<unknown[]>('readDxf', {
-              data: '0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n0\n20\n0\n11\n2\n21\n4\n0\nENDSEC\n0\nEOF\n',
+            const dxf = await native<DxfDrawing>('readDxf', {
+              data: '0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n0\n20\n0\n11\n2\n21\n4\n0\nCIRCLE\n10\n0\n20\n0\n40\n500\n0\nENDSEC\n0\nEOF\n',
             })
-            if (restored === data && dxf.length === 1) void native('ready')
+            if (restored === data && dxfParts(dxf).length === 2 && dxfParts(dxf)[1].w === 1)
+              void native('ready')
           }
         })
       }
@@ -172,6 +181,7 @@ const menus: Record<string, MenuItem[]> = {
     ['Style', 'Display style…', 'Settings2'],
     ['section', 'Section plane…', 'Layers'],
     ['Scenes', 'Saved views…', 'Frame'],
+    ['annotations', 'Toggle dimension labels', 'MoveHorizontal'],
     ['panel', 'Toggle sidebar', 'PanelRight'],
   ],
   Help: [
@@ -393,8 +403,10 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
       download(ed.doc.title + '-parts.csv', '\ufeff' + partsList(ed.visible), 'text/csv')
       return
     case 'png':
-      v.renderer.render(v.scene, v.camera)
-      v.canvas.toBlob((blob) => blob && download(ed.doc.title + '.png', blob, 'image/png'))
+      void v
+        .snapshotImage()
+        .then((blob) => download(ed.doc.title + '.png', blob, 'image/png'))
+        .catch(notice)
       return
     case 'undo':
     case 'redo':
@@ -652,6 +664,34 @@ function command(cmd: string, e?: MouseEvent, origin?: DOMRect) {
         },
       )
       return
+    case 'annotations':
+      v.showAnnotations = !v.showAnnotations
+      break
+    case 'dimension': {
+      const mark = ed.doc.dimensions?.[i]
+      if (!mark) return
+      ed.cancel()
+      const remove = () => ed.edit(() => ed.doc.dimensions!.splice(i, 1))
+      if (ed.tool === 'Eraser') {
+        remove()
+        return
+      }
+      ask(
+        'Dimension',
+        `<label>Display units<select>${dimensionUnits.map((u) => `<option value="${u}" ${u === mark.unit ? 'selected' : ''}>${u === 'ft-in' ? 'Feet and inches (1/16″)' : u}</option>`).join('')}</select></label><label>Label offset in pixels<input type="number" min="-4096" max="4096" required value="${mark.offset}"></label><button id="deleteDimension" type="button">Remove dimension</button>`,
+        'Apply',
+        ([unit, offset]) =>
+          ed.edit(() => {
+            mark.unit = unit as DimensionUnit
+            mark.offset = Number(offset)
+          }),
+      )
+      $('deleteDimension').onclick = () => {
+        modal.close()
+        remove()
+      }
+      return
+    }
     case 'dims':
       v.dimensions = !v.dimensions
       break
@@ -824,41 +864,17 @@ async function readFile(f: File) {
   try {
     if (f.size > 65_000_000) throw Error('Open a file smaller than 65 MB')
     if (desktop && /\.dxf$/i.test(f.name)) {
-      const records = await native<[string, boolean, number[]][]>('readDxf', {
-        data: await f.text(),
-      })
+      const drawing = await native<DxfDrawing>('readDxf', { data: await f.text() })
+      const specs = dxfParts(drawing)
       ed.edit(() => {
-        ed.ids = records.map(([layer, line, vertices]) => {
-          const name = (layer || 'Imported').slice(0, 100)
-          if (!ed.doc.layers.some((l) => l.name === name))
-            ed.doc.layers.push({ name, hidden: false })
-          let spec: Partial<Part>
-          if (line) {
-            const a = new T.Vector3().fromArray(vertices),
-              b = new T.Vector3().fromArray(vertices, 3)
-            const center = a.clone().lerp(b, 0.5)
-            const q = new T.Quaternion().setFromUnitVectors(
-              new T.Vector3(1, 0, 0),
-              b.clone().sub(a).normalize(),
-            )
-            spec = {
-              kind: 'line',
-              q: q.toArray(),
-              w: a.distanceTo(b),
-              d: 0,
-              h: 0,
-              x: center.x,
-              y: center.y,
-              z: center.z,
-              points: [
-                [-0.5, 0],
-                [0.5, 0],
-              ],
-              finish: graphite,
-            }
-          } else spec = fromTriangles(vertices)
-          return addPart(ed.doc, { ...spec, name, layer: name }).id
+        ed.ids = specs.map((spec) => {
+          const existing = ed.doc.layers.find((l) => l.name === spec.layer)
+          if (existing) existing.hidden = false
+          else ed.doc.layers.push({ name: spec.layer, hidden: false })
+          return addPart(ed.doc, spec).id
         })
+        if (drawing.skipped)
+          notice(`Skipped ${drawing.skipped} unsupported or paper-space entities`)
       })
       v.frameView(undefined, ed.ids)
     } else if (/\.(obj|stl|dae|glb)$/i.test(f.name)) {

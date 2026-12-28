@@ -1,4 +1,5 @@
 import {
+  MoveHorizontal,
   Pentagon,
   Spline,
   Box,
@@ -68,6 +69,7 @@ import { palette, round, glass, type Part } from './model'
 import { metrics } from './geometry'
 
 const icons = {
+  MoveHorizontal,
   Pentagon,
   Spline,
   Box,
@@ -172,6 +174,7 @@ const toolIcons = [
   'ZoomIn',
   'Spline',
   'Pentagon',
+  'MoveHorizontal',
 ]
 const hints = [
   'Shift toggles. Ctrl adds. Ctrl+Shift removes. Drag to select multiple objects.',
@@ -190,6 +193,7 @@ const hints = [
   'Drag up or down to zoom.',
   'Pick two endpoints, then set the bulge with a click or signed distance.',
   'Pick the center. Set a radius or type radius, sides. Default is six sides.',
+  'Pick two points, then click to place the label. Click a label to edit it.',
 ]
 export const folded = new Set<string>(),
   expanded = new Set<string>()
@@ -305,7 +309,7 @@ export function refresh(ed: Editor) {
       i > 10 ? 19 : 20,
       ed.tool === tools[i] ? 'active' : '',
     ).replace('</button>', i < 11 || i >= 14 ? `<span>${tools[i]}</span></button>` : '</button>')
-  $('tools').innerHTML = [0, 1, 2, 3, 14, 15, 4, 5, 6, 7, 8, 9, 10]
+  $('tools').innerHTML = [0, 1, 2, 3, 14, 15, 4, 5, 6, 7, 8, 9, 10, 16]
     .map((i) => ([1, 4, 8, 10].includes(i) ? '<i></i>' : '') + tool(i))
     .join('')
   $('camera').innerHTML =

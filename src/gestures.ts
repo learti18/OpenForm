@@ -1,3 +1,5 @@
+import { anchor, perpendicular, formatDistance } from './dimensions'
+import type { Anchor } from './model'
 import * as T from 'three'
 import { type Editor, measure, notice, $, transform } from './editor'
 import { lengthInMeters, footprint, round, type Part, type Point, graphite } from './model'
@@ -21,6 +23,8 @@ export function gestures(ed: Editor) {
     q: T.Quaternion
     plane: T.Plane
     points: Point[]
+    markStart?: Anchor
+    markEnd?: T.Vector3
     chord?: Point
     sides?: number
     centered?: boolean
@@ -78,6 +82,7 @@ export function gestures(ed: Editor) {
   let draft: Draft | undefined, down: PointerEvent | undefined
   let preview: T.Object3D | undefined, last: ((raw: string) => void) | undefined
   function clear() {
+    v.pending = undefined
     marker.hidden = true
     if (preview) release(preview)
     preview = undefined
@@ -123,7 +128,7 @@ export function gestures(ed: Editor) {
       : new V(0, 0, -Math.sign(dir.z))
   }
   const drawing = () =>
-    ['Rectangle', 'Line', 'Circle', 'Measure', 'Arc', 'Polygon'].includes(ed.tool)
+    ['Rectangle', 'Line', 'Circle', 'Measure', 'Dimension', 'Arc', 'Polygon'].includes(ed.tool)
   function point(hit: Hit, plane?: T.Plane) {
     const p = plane
       ? v.ray.ray.intersectPlane(plane, new V())
@@ -364,6 +369,8 @@ export function gestures(ed: Editor) {
     } else v.sync(ed.doc, ed.ids)
   }
   function exact(d: Draft, raw: string, replace = false) {
+    if (ed.tool === 'Dimension' || ed.tool === 'Measure')
+      throw Error('Pick the endpoints in the viewport')
     const values = raw.split(',').map(lengthInMeters)
     const [a, b, h] = values
     if (ed.tool === 'Arc') {
@@ -484,6 +491,7 @@ export function gestures(ed: Editor) {
     const plane = new T.Plane().setFromNormalAndCoplanarPoint(drawing() ? normal : up, base)
     draft = {
       base,
+      markStart: ed.tool === 'Dimension' ? anchor(base, p) : undefined,
       normal,
       plane,
       q,
@@ -502,6 +510,48 @@ export function gestures(ed: Editor) {
   function advance(e: PointerEvent, commit: boolean) {
     const d = draft!
     const hit = v.pointer(e)
+    if (ed.tool === 'Dimension') {
+      v.showAnnotations = true
+      if (d.markEnd && v.pending) {
+        const a = v.screen(d.base),
+          b = v.screen(d.markEnd)
+        const distance = new T.Vector2(e.offsetX, e.offsetY).sub(a).dot(perpendicular(a, b))
+        const mark = v.pending
+        mark.offset = Math.min(4096, Math.max(-4096, Math.round(distance)))
+        marker.hidden = true
+        if (commit) {
+          reset()
+          ed.edit(() => {
+            ;(ed.doc.dimensions ??= []).push(mark)
+          })
+        }
+      } else {
+        const end = point(hit)
+        if (!end) return
+        const length = d.base.distanceTo(end)
+        if (length < 0.00001 || v.screen(d.base).distanceTo(v.screen(end)) < 2) {
+          v.pending = undefined
+          if (commit) notice('Choose a different endpoint')
+        } else {
+          measure.value = formatDistance(length, 'm')
+          v.pending = {
+            start: d.markStart!,
+            end: anchor(
+              end,
+              ed.doc.parts.find((p) => p.id === hit?.object.userData.id),
+            ),
+            offset: 0,
+            unit: 'm',
+          }
+          if (commit) {
+            d.markEnd = end
+            notice('Click to place the dimension line')
+          }
+        }
+      }
+      v.render()
+      return
+    }
     if (drawing()) {
       let end = point(hit, ed.tool === 'Measure' ? undefined : d.plane)
       if (lock && ed.tool === 'Line') {
@@ -649,7 +699,12 @@ export function gestures(ed: Editor) {
       if (draft) draft.centered = centered
       updateConstraint()
     }
-    if (e.key.startsWith('Arrow') && (drawing() || ed.tool === 'Move') && ed.tool !== 'Measure') {
+    if (
+      e.key.startsWith('Arrow') &&
+      (drawing() || ed.tool === 'Move') &&
+      ed.tool !== 'Measure' &&
+      ed.tool !== 'Dimension'
+    ) {
       e.preventDefault()
       let next =
         e.key === 'ArrowRight'

@@ -1,3 +1,5 @@
+import { dimensionSvg } from './dimensions'
+import type { Dimension } from './model'
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { geometry, orient, position, up } from './geometry'
@@ -82,6 +84,10 @@ export class View {
     new T.ShadowMaterial({ color: 0x455062, opacity: 0.21 }),
   )
   dimensions = false
+  showAnnotations = true
+  pending?: Dimension
+  private marks: Dimension[] = []
+  private visibleParts = new Map<number, Part>()
   private selected: Part[] = []
   private labels = document.createElement('div')
   edges = true
@@ -254,9 +260,12 @@ export class View {
   sync(doc: Project, selected: number[]) {
     this.selected = doc.parts.filter((p) => selected.includes(p.id))
     const visible = new Set(doc.layers.filter((l) => !l.hidden).map((l) => l.name))
+    this.marks = doc.dimensions ?? []
+    this.visibleParts.clear()
     const seen = new Set<number>()
     for (const p of doc.parts) {
       if (!visible.has(p.layer)) continue
+      this.visibleParts.set(p.id, p)
       seen.add(p.id)
       const active = selected.includes(p.id)
       const sig = JSON.stringify([p, active, this.edges, this.style])
@@ -354,17 +363,46 @@ export class View {
       hits[0]
     )
   }
-  drawDimensions() {
-    if (!this.dimensions || !this.selected.length) {
-      this.labels.innerHTML = ''
-      return
+  async snapshotImage() {
+    this.renderer.render(this.scene, this.camera)
+    this.drawDimensions()
+    const out = document.createElement('canvas')
+    out.width = this.canvas.width
+    out.height = this.canvas.height
+    const ctx = out.getContext('2d')!
+    ctx.drawImage(this.canvas, 0, 0)
+    const svg = this.labels.querySelector('svg')
+    if (svg) {
+      const img = new Image()
+      img.src =
+        'data:image/svg+xml;charset=utf-8,' +
+        encodeURIComponent(new XMLSerializer().serializeToString(svg))
+      await img.decode()
+      ctx.drawImage(img, 0, 0, out.width, out.height)
     }
+    return new Promise<Blob>((resolve, reject) =>
+      out.toBlob((b) => (b ? resolve(b) : reject(Error('Image export failed')))),
+    )
+  }
+  drawDimensions() {
+    const render = (m: Dimension, i: number) =>
+      dimensionSvg(m, i, this.visibleParts, this.camera, (p) => this.screen(p))
+    const svg =
+      (this.showAnnotations ? this.marks.map(render).join('') : '') +
+      (this.pending ? render(this.pending, -1) : '') +
+      this.selectionDimensions()
+    this.labels.innerHTML = svg
+      ? `<svg width="${this.width}" height="${this.height}">${svg}</svg>`
+      : ''
+  }
+  private selectionDimensions() {
+    if (!this.dimensions || !this.selected.length) return ''
     const bounds = new T.Box3()
     for (const p of this.selected) {
       const obj = this.objects.get(p.id)
       if (obj) bounds.expandByObject(obj, true)
     }
-    if (bounds.isEmpty()) return
+    if (bounds.isEmpty()) return ''
     const size = bounds.getSize(new V())
     const corners = Array.from({ length: 8 }, (_, i) =>
       this.screen(
@@ -396,7 +434,7 @@ export class View {
       const w = text.length * 7.8 + 12
       svg += `<path stroke="#b65a08" fill="none" d="M${a.x} ${a.y}L${x.x} ${x.y}L${y.x} ${y.y}L${b.x} ${b.y}"/><rect x="${mid.x - w / 2}" y="${mid.y - 11}" width="${w}" height="22" fill="#753b0c" rx="4"/><text fill="white" font-size="12" font-weight="550" text-anchor="middle" x="${mid.x}" y="${mid.y + 4}">${text}</text>`
     }
-    this.labels.innerHTML = '<svg width="100%" height="100%">' + svg + '</svg>'
+    return svg
   }
   drawCube() {
     const q = this.camera.quaternion.clone().invert()

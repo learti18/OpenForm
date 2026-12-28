@@ -18,7 +18,7 @@ The executable reads the compiled HTML at build time. Rebuild the web project fi
 
 ## Runtime verification
 
-Run `OpenForm.exe --smoke-test` in a separate process and wait for its exit code. It starts a hidden instance with an isolated profile. After WebGL initializes, the editor sends the example base mesh to Rust, checks the returned triangle count, writes and rereads recovery data and parses a line through the DXF bridge. A zero exit indicates completion. Failure to finish within 45 seconds returns 3. This test does not choose files in interactive OS dialogs.
+Run `OpenForm.exe --smoke-test` in a separate process and wait for its exit code. It starts a hidden instance with an isolated profile. After WebGL initializes, the editor sends the example base mesh to Rust, checks the returned triangle count, writes and rereads recovery data and parses a line and a circle through the DXF bridge. A zero exit indicates completion. Failure to finish within 45 seconds returns 3. This test does not choose files in interactive OS dialogs.
 
 The installer is per-user. It adds a Start menu shortcut and an Open With entry under the current user for `.openform`. It does not change the handler for any other model format. Windows binaries are unsigned.
 

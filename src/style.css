@@ -222,7 +222,7 @@ canvas {
   scrollbar-width: none;
 }
 #tools button {
-  height: clamp(40px, 5.8vh, 60px);
+  height: clamp(40px, 5.35vh, 60px);
   min-height: 40px;
   width: 100%;
   flex-direction: column;
@@ -837,6 +837,13 @@ dialog input[type='color'] {
   font-size: 12px;
   font-weight: 600;
   pointer-events: none;
+}
+#dimensions [data-action] {
+  pointer-events: all;
+  cursor: pointer;
+}
+#dimensions [data-action]:hover rect {
+  fill: #ac530b;
 }
 #dimensions {
   position: absolute;
